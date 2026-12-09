@@ -38,8 +38,9 @@ my-security-dashboard/
 ├── dashboard/
 │   ├── pyproject.toml            # Paquete Python 'secdash' gestionado con uv
 │   ├── src/secdash/
-│   │   ├── cli.py                # Subcomandos: tui (default), status, collect, init, web
-│   │   ├── config.py             # Lectura de ~/.secdash/config (SCAN_ROOTS, MAX_DEPTH, Git Bash)
+│   │   ├── cli.py                # Subcomandos: tui (default), status, tools, collect, init, web
+│   │   ├── config.py             # Lectura de ~/.secdash/config (SCAN_ROOTS, imágenes Docker, Git Bash)
+│   │   ├── toolcheck.py          # Verificación de versiones/actualizaciones (contenedores OCI, GitHub y PyPI)
 │   │   ├── discover.py           # Descubrimiento de repos Git por directorio y estado de análisis
 │   │   ├── models.py             # Contratos tipados (Finding, RepoScan, RunIndex, TriageEntry)
 │   │   ├── severity.py           # Escala normalizada CRITICAL..INFO y estilos Rich
@@ -222,10 +223,14 @@ Esto generará:
 ### 5. Consultar el estado rápido y abrir el Dashboard TUI
 
 ```powershell
-# Vista rápida en consola (o añade --json para salida estructurada)
+# Vista rápida en consola (o añade --json / --check-tools)
 uv run --project ./dashboard secdash status
 
-# Abrir el Dashboard interactivo TUI
+# Verificar si todas las imágenes Docker, escáneres y dependencias están en su última versión
+# (añade --pull para actualizar automáticamente contenedores desactualizados)
+uv run --project ./dashboard secdash tools
+
+# Abrir el Dashboard interactivo TUI (comprueba actualizaciones en segundo plano en la barra de estado)
 uv run --project ./dashboard secdash
 ```
 
@@ -314,6 +319,7 @@ Variables (`~/.secdash/config` o entorno): `COMPOSER_IMAGE` (por defecto `compos
 | `c` | Copiar `archivo:línea` (o `git show <commit>:<archivo>` si fue borrado) |
 | `f` | Abrir ventana de **Triage** (`false_positive` / `accepted` / quitar + nota) |
 | `r` | **Re-escanear en vivo** el repositorio seleccionado mostrando logs en tiempo real |
+| `u` | Abrir panel de **Herramientas y Contenedores** (ver versiones instaladas vs últimas y ejecutar `docker pull`) |
 | `t` | Alternar **tema visual** en caliente (`secops-neon` / `tokyo-night-sec` / `phosphor-amber`) |
 | `R` | Recargar datos manualmente desde `~/.secdash` |
 | `?` | Abrir guía rápida de ayuda |

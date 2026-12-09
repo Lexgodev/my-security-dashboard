@@ -38,6 +38,12 @@ HADOLINT_IMAGE="hadolint/hadolint:latest"
 NODE_IMAGE="node:alpine"
 COMPOSER_IMAGE="composer:latest"
 
+# Comprobar actualizaciones de herramientas e imágenes Docker al abrir la TUI o iniciar un escaneo (yes | no)
+CHECK_TOOL_UPDATES="yes"
+
+# Descargar automáticamente imágenes nuevas en ejecuciones directas de security-scan.sh (yes | no)
+AUTO_PULL_IMAGES="no"
+
 # Máximo de proyectos (carpetas con package.json / composer.json y su lockfile) auditados
 # por herramienta (npm audit y composer audit) en cada repositorio
 MAX_AUDIT_DIRS=50

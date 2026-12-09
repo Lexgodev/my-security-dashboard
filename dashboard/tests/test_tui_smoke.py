@@ -72,7 +72,7 @@ def _build_two_run_environment(tmp_path: Path) -> Path:
 
 async def test_tui_renders_toggles_new_and_persists_triage(tmp_path: Path) -> None:
     home = _build_two_run_environment(tmp_path)
-    app = SecDashApp(secdash_home=home)
+    app = SecDashApp(secdash_home=home, check_updates_on_startup=False)
 
     async with app.run_test(size=(140, 42)) as pilot:
         await pilot.pause()
@@ -113,7 +113,7 @@ async def test_tui_renders_toggles_new_and_persists_triage(tmp_path: Path) -> No
 
 async def test_tui_theme_cycle_global_screen_and_help(tmp_path: Path) -> None:
     home = _build_two_run_environment(tmp_path)
-    app = SecDashApp(secdash_home=home)
+    app = SecDashApp(secdash_home=home, check_updates_on_startup=False)
 
     async with app.run_test(size=(140, 42)) as pilot:
         await pilot.pause()

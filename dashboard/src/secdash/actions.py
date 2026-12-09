@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import shlex
 import shutil
@@ -122,10 +123,6 @@ def run_repo_rescan(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
             env=env,
             **popen_kwargs,  # type: ignore[arg-type]
         )
@@ -135,8 +132,9 @@ def run_repo_rescan(
         return 2
 
     assert proc.stdout is not None
-    for raw_line in proc.stdout:
-        if on_line is not None:
-            on_line(raw_line.rstrip("\r\n"))
+    with io.TextIOWrapper(proc.stdout, encoding="utf-8", errors="replace") as stream:
+        for raw_line in stream:
+            if on_line is not None:
+                on_line(raw_line.rstrip("\r\n"))
 
     return proc.wait()

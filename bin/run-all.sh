@@ -41,6 +41,8 @@ HADOLINT_IMAGE="${HADOLINT_IMAGE:-hadolint/hadolint:latest}"
 NODE_IMAGE="${NODE_IMAGE:-node:alpine}"
 COMPOSER_IMAGE="${COMPOSER_IMAGE:-composer:latest}"
 MAX_AUDIT_DIRS="${MAX_AUDIT_DIRS:-50}"
+CHECK_TOOL_UPDATES="${CHECK_TOOL_UPDATES:-yes}"
+AUTO_PULL_IMAGES="${AUTO_PULL_IMAGES:-no}"
 
 # --- Opciones de línea de comandos --------------------------------------------
 CLI_ROOTS=()
@@ -368,6 +370,9 @@ scan_repo() {
     NODE_IMAGE="$NODE_IMAGE" \
     COMPOSER_IMAGE="$COMPOSER_IMAGE" \
     MAX_AUDIT_DIRS="$MAX_AUDIT_DIRS" \
+    CHECK_TOOL_UPDATES="$CHECK_TOOL_UPDATES" \
+    AUTO_PULL_IMAGES="$AUTO_PULL_IMAGES" \
+    SECURITY_SCAN_IMAGES_PULLED="$([ "$DO_PULL" = "yes" ] && printf '1' || printf '0')" \
     SECURITY_SCAN_RESULT_FILE="$result_file" \
     SECURITY_SCAN_RUN_ID="$RUN_ID" \
     with_timeout "$SCAN_TIMEOUT" bash "$SCAN_SCRIPT"

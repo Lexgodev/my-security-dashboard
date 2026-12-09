@@ -56,7 +56,7 @@
 set -u
 
 # --- Settings (override with environment variables if needed) -----------------
-SCRIPT_VERSION="1.3.0"
+SCRIPT_VERSION="1.4.0"
 TRIVY_IMAGE="${TRIVY_IMAGE:-aquasec/trivy:latest}"
 GITLEAKS_IMAGE="${GITLEAKS_IMAGE:-zricethezav/gitleaks:latest}"
 SEMGREP_IMAGE="${SEMGREP_IMAGE:-semgrep/semgrep:latest}"
@@ -65,6 +65,8 @@ HADOLINT_IMAGE="${HADOLINT_IMAGE:-hadolint/hadolint:latest}"
 NODE_IMAGE="${NODE_IMAGE:-node:alpine}"          # npm audit + builds the Markdown & JSON reports
 COMPOSER_IMAGE="${COMPOSER_IMAGE:-composer:latest}"
 MAX_AUDIT_DIRS="${MAX_AUDIT_DIRS:-50}"            # max projects audited per tool (npm / composer)
+CHECK_TOOL_UPDATES="${CHECK_TOOL_UPDATES:-yes}"   # verify local Docker images against remote registry digests
+AUTO_PULL_IMAGES="${AUTO_PULL_IMAGES:-no}"        # auto-pull outdated images when CHECK_TOOL_UPDATES=yes
 TRIVY_CACHE_VOLUME="security-scan-trivy-cache"   # keeps the CVE database between runs
 ANALYSIS_DIR_NAME="analysis"
 SCAN_LABEL="secdash.run=${SECURITY_SCAN_RUN_ID:-manual}"
@@ -218,6 +220,107 @@ LOG_FILE="$RAW_DIR/scan.log"
 log "=== Security scan: $REPO_NAME @ $BRANCH ($COMMIT, uncommitted changes: $DIRTY) ==="
 log "Output: $OUT_DIR"
 log "The first run downloads the Docker images and the CVE database; it can take a few minutes."
+
+# --- 3b) Tool container version & update check --------------------------------
+# Compares local cached image digests against the remote OCI registry (Docker Hub
+# / GHCR) using a lightweight HEAD manifest query (does not consume pull quota).
+fetch_remote_image_digest() {
+  command -v curl >/dev/null 2>&1 || return 1
+  local ref="${1%%@*}" first rest registry repo tag last_seg token reg_host accept hdrs
+  case "$ref" in
+    */*)
+      first="${ref%%/*}"
+      rest="${ref#*/}"
+      case "$first" in
+        *.*|*:*|localhost) registry="$first" ;;
+        *) registry="docker.io"; rest="$ref" ;;
+      esac
+      ;;
+    *) registry="docker.io"; rest="$ref" ;;
+  esac
+  last_seg="${rest##*/}"
+  case "$last_seg" in
+    *:*) repo="${rest%:*}"; tag="${rest##*:}" ;;
+    *) repo="$rest"; tag="latest" ;;
+  esac
+  if [ "$registry" = "docker.io" ]; then
+    case "$repo" in */*) ;; *) repo="library/$repo" ;; esac
+    token="$(curl -fsSL --connect-timeout 3 --max-time 5 \
+      "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull" 2>/dev/null \
+      | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+    [ -n "$token" ] || return 1
+    reg_host="registry-1.docker.io"
+  elif [ "$registry" = "ghcr.io" ]; then
+    token="$(curl -fsSL --connect-timeout 3 --max-time 5 \
+      "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull" 2>/dev/null \
+      | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+    [ -n "$token" ] || return 1
+    reg_host="ghcr.io"
+  else
+    token=""
+    reg_host="$registry"
+  fi
+  accept="application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
+  if [ -n "$token" ]; then
+    hdrs="$(curl -fsSI --connect-timeout 3 --max-time 5 \
+      -H "Accept: $accept" -H "Authorization: Bearer $token" \
+      "https://${reg_host}/v2/${repo}/manifests/${tag}" 2>/dev/null)" || return 1
+  else
+    hdrs="$(curl -fsSI --connect-timeout 3 --max-time 5 \
+      -H "Accept: $accept" \
+      "https://${reg_host}/v2/${repo}/manifests/${tag}" 2>/dev/null)" || return 1
+  fi
+  printf '%s\n' "$hdrs" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" { print $2; exit }'
+}
+
+check_tool_image_updates() {
+  [ "$CHECK_TOOL_UPDATES" = "yes" ] || return 0
+  [ "${SECURITY_SCAN_IMAGES_PULLED:-0}" = "1" ] && return 0
+
+  local active_imgs=("$TRIVY_IMAGE" "$GITLEAKS_IMAGE" "$SEMGREP_IMAGE" "$NODE_IMAGE")
+  [ "$IS_PHP" = "yes" ] && [ "$PHP_AUDITABLE" -gt 0 ] && active_imgs+=("$COMPOSER_IMAGE")
+  [ "$RUN_OSV" = "yes" ] && active_imgs+=("$OSV_IMAGE")
+  [ "$RUN_HADOLINT" = "yes" ] && active_imgs+=("$HADOLINT_IMAGE")
+
+  log "Checking tool container versions (${#active_imgs[@]} active images)..."
+  local img local_digests local_ver remote_digest short_local short_remote outdated=0
+  for img in "${active_imgs[@]}"; do
+    if ! docker image inspect "$img" >/dev/null 2>&1; then
+      log "  [tool] $img: not cached locally (Docker will pull latest automatically)"
+      continue
+    fi
+    local_digests="$(docker image inspect --format '{{range .RepoDigests}}{{.}} {{end}}' "$img" 2>/dev/null || true)"
+    local_ver="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$img" 2>/dev/null || true)"
+    if [ -z "$local_ver" ] || [ "$local_ver" = "<no value>" ]; then
+      local_ver="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$img" 2>/dev/null \
+        | awk -F= '$1 == "NODE_VERSION" || $1 == "COMPOSER_VERSION" { print $2; exit }')"
+    fi
+    remote_digest="$(fetch_remote_image_digest "$img" || true)"
+    short_local="$(printf '%s' "$local_digests" | sed -n 's/.*@\(sha256:[0-9a-f]\{12\}\).*/\1/p')"
+    [ -n "$short_local" ] || short_local="local"
+    if [ -z "$remote_digest" ]; then
+      log "  [tool] $img${local_ver:+ ($local_ver)}: cached ($short_local, remote check skipped/offline)"
+    elif printf '%s' "$local_digests" | grep -Fq "$remote_digest"; then
+      log "  [tool] $img${local_ver:+ ($local_ver)}: up to date ($short_local)"
+    else
+      short_remote="$(printf '%s' "$remote_digest" | cut -c1-19)"
+      if [ "$AUTO_PULL_IMAGES" = "yes" ]; then
+        log "  [tool] $img${local_ver:+ ($local_ver)}: update available ($short_local -> $short_remote), pulling..."
+        docker pull "$img" >>"$LOG_FILE" 2>&1 && log "  [tool] $img: updated to $short_remote"
+      else
+        outdated=$((outdated + 1))
+        log "  WARNING: newer container image available for $img ($short_local -> $short_remote). Run 'docker pull $img' or set AUTO_PULL_IMAGES=yes."
+      fi
+    fi
+  done
+  if [ "$outdated" -eq 0 ]; then
+    log "Tool container check finished: all cached images are up to date."
+  else
+    log "Tool container check finished: $outdated image(s) have updates available."
+  fi
+}
+
+check_tool_image_updates
 
 # --- 4) Docker helper ----------------------------------------------------------
 # Runs a container with the repo mounted read-only at /src and the output folder

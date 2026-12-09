@@ -12,6 +12,27 @@ from pathlib import Path
 _MSYS_DRIVE_RE = re.compile(r"^/([a-zA-Z])(/.*)?$")
 
 
+DEFAULT_DOCKER_IMAGES: dict[str, str] = {
+    "trivy": "aquasec/trivy:latest",
+    "gitleaks": "zricethezav/gitleaks:latest",
+    "semgrep": "semgrep/semgrep:latest",
+    "osv-scanner": "ghcr.io/google/osv-scanner:latest",
+    "hadolint": "hadolint/hadolint:latest",
+    "node": "node:alpine",
+    "composer": "composer:latest",
+}
+
+_IMAGE_CONFIG_KEYS: dict[str, str] = {
+    "TRIVY_IMAGE": "trivy",
+    "GITLEAKS_IMAGE": "gitleaks",
+    "SEMGREP_IMAGE": "semgrep",
+    "OSV_IMAGE": "osv-scanner",
+    "HADOLINT_IMAGE": "hadolint",
+    "NODE_IMAGE": "node",
+    "COMPOSER_IMAGE": "composer",
+}
+
+
 @dataclass(slots=True)
 class SecDashConfig:
     """Configuración compartida leída por el paquete Python."""
@@ -23,6 +44,8 @@ class SecDashConfig:
     keep_runs: int = 90
     scan_roots: list[Path] = field(default_factory=lambda: [Path.home() / "repos"])
     max_depth: int = 3
+    check_tool_updates: bool = True
+    docker_images: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_DOCKER_IMAGES))
 
 
 def normalize_host_path(raw: str | Path) -> str:
@@ -98,12 +121,14 @@ def load_config(home: Path | None = None) -> SecDashConfig:
     cfg = SecDashConfig(home=resolved_home)
     config_path = resolved_home / "config"
     if not config_path.is_file():
+        _apply_env_image_overrides(cfg)
         cfg.bash_path = resolve_git_bash(None)
         return cfg
 
     try:
         raw_lines = config_path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
+        _apply_env_image_overrides(cfg)
         cfg.bash_path = resolve_git_bash(None)
         return cfg
 
@@ -175,11 +200,27 @@ def load_config(home: Path | None = None) -> SecDashConfig:
                 cfg.max_depth = max(1, int(val))
             except ValueError:
                 pass
+        elif key == "CHECK_TOOL_UPDATES" and val:
+            cfg.check_tool_updates = val.strip().lower() not in ("no", "false", "0", "off")
+        elif key in _IMAGE_CONFIG_KEYS and val:
+            cfg.docker_images[_IMAGE_CONFIG_KEYS[key]] = val.strip()
 
     if parsed_scan_roots is not None:
         cfg.scan_roots = parsed_scan_roots
+    _apply_env_image_overrides(cfg)
     cfg.bash_path = resolve_git_bash(configured_bash)
     return cfg
+
+
+def _apply_env_image_overrides(cfg: SecDashConfig) -> None:
+    """Aplica variables de entorno TRIVY_IMAGE, CHECK_TOOL_UPDATES, etc. si están definidas."""
+    for env_key, tool_id in _IMAGE_CONFIG_KEYS.items():
+        env_val = os.environ.get(env_key, "").strip()
+        if env_val:
+            cfg.docker_images[tool_id] = env_val
+    env_check = os.environ.get("CHECK_TOOL_UPDATES", "").strip()
+    if env_check:
+        cfg.check_tool_updates = env_check.lower() not in ("no", "false", "0", "off")
 
 
 def _is_wsl_bash(path_str: str) -> bool:

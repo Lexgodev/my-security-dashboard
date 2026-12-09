@@ -19,6 +19,28 @@ Footer {
     background: $panel;
 }
 
+/* --- Barra de estado de verificación de herramientas --- */
+#tool-status-bar {
+    height: 1;
+    padding: 0 1;
+    background: $surface;
+    color: $foreground;
+}
+
+#tool-status-bar.-checking {
+    background: $panel;
+    color: $secondary;
+}
+
+#tool-status-bar.-warn {
+    background: $warning 15%;
+    color: $warning;
+}
+
+#tool-status-bar.-ok {
+    background: $surface;
+}
+
 /* --- Franja superior de 5 tarjetas KPI --- */
 #cards {
     height: 5;
@@ -292,10 +314,45 @@ Sparkline > .sparkline--min-color {
     margin: 0 0 0 1;
 }
 
-/* --- Ventanas Modales (Triage, Escaneo en vivo, Ayuda) --- */
-TriageModal, LiveScanModal, HelpModal {
+/* --- Ventanas Modales (Triage, Escaneo en vivo, Herramientas, Ayuda) --- */
+TriageModal, LiveScanModal, ToolUpdatesModal, HelpModal {
     align: center middle;
     background: #000000 65%;
+}
+
+.modal-xwide {
+    width: 118;
+}
+
+#tools-summary {
+    padding: 0 1;
+    margin: 0 0 1 0;
+    background: $panel;
+    border: round $secondary 50%;
+    height: auto;
+}
+
+#tools-table {
+    height: 16;
+    background: $background;
+    border: round $panel;
+}
+
+#tools-table:focus {
+    border: round $primary;
+}
+
+#tools-pull-log {
+    display: none;
+    height: 9;
+    margin: 1 0 0 0;
+    background: $background;
+    border: round $secondary 50%;
+    padding: 0 1;
+}
+
+#tools-pull-log.-visible {
+    display: block;
 }
 
 .modal-dialog {

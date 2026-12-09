@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 
 from rich.text import Text
+from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -30,9 +31,18 @@ from secdash.filters import FilterQuery, matches_finding, parse_filter
 from secdash.models import Finding, RepoState, TriageEntry, TriageState
 from secdash.state import DashboardSnapshot, load_current_state, load_run_history
 from secdash.store import is_scan_locked, load_triage, read_pointer, save_triage
-from secdash.tui.screens import DirectoryExplorerScreen, GlobalRulesScreen, HelpModal, LiveScanModal, TriageModal
+from secdash.toolcheck import ToolCheckReport, check_all_tools
+from secdash.tui.screens import (
+    DirectoryExplorerScreen,
+    GlobalRulesScreen,
+    HelpModal,
+    LiveScanModal,
+    ToolUpdatesModal,
+    TriageModal,
+)
 from secdash.tui.widgets import (
     KpiCard,
+    ToolStatusBar,
     build_finding_detail_text,
     build_repo_banner_text,
     build_severity_bar,
@@ -107,15 +117,25 @@ class SecDashApp(App[None]):
         Binding("c", "copy_ref", "Copiar"),
         Binding("f", "triage", "Triage"),
         Binding("r", "rescan_repo", "Re-escanear"),
+        Binding("u", "show_tool_updates", "Herramientas"),
         Binding("t", "cycle_theme_mode", "Tema"),
         Binding("R", "reload_state", "Recargar", show=False),
         Binding("question_mark", "show_help", "Ayuda", key_display="?"),
     ]
 
-    def __init__(self, secdash_home: Path | None = None) -> None:
+    def __init__(
+        self,
+        secdash_home: Path | None = None,
+        *,
+        check_updates_on_startup: bool | None = None,
+    ) -> None:
         super().__init__()
         self.secdash_home: Path = secdash_home if secdash_home is not None else get_secdash_home()
         self.cfg: SecDashConfig = load_config(self.secdash_home)
+        self._check_updates_on_startup: bool = (
+            self.cfg.check_tool_updates if check_updates_on_startup is None else check_updates_on_startup
+        )
+        self.tool_report: ToolCheckReport | None = None
         self.snapshot: DashboardSnapshot = DashboardSnapshot()
         self._repo_map: dict[str, RepoState] = {}
         self._finding_map: dict[str, Finding] = {}
@@ -164,6 +184,7 @@ class SecDashApp(App[None]):
                         yield Static("Evolución del total de hallazgos en las últimas ejecuciones:", id="trend-label")
                         yield Sparkline([0.0], id="trend")
                         yield DataTable(id="history", cursor_type="row", zebra_stripes=True)
+        yield ToolStatusBar("⟳ Chequeando actualizaciones de herramientas…", id="tool-status-bar")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -184,6 +205,51 @@ class SecDashApp(App[None]):
         self.load_state()
         self.set_interval(30.0, self._check_external_updates)
         repos_tbl.focus()
+
+        status_bar = self.query_one("#tool-status-bar", ToolStatusBar)
+        if self._check_updates_on_startup:
+            status_bar.set_checking(0, 0, "")
+            self._start_tool_update_check()
+        else:
+            status_bar.set_disabled()
+
+    @work(thread=True, exclusive=True, group="startup-toolcheck")
+    def _start_tool_update_check(self) -> None:
+        """Verifica en segundo plano las versiones de imágenes Docker y herramientas al abrir el dashboard."""
+
+        def _on_progress(step: int, total: int, label: str) -> None:
+            if not self.is_running:
+                return
+            try:
+                self.call_from_thread(self._on_tool_check_progress, step, total, label)
+            except Exception:
+                return
+
+        try:
+            report = check_all_tools(self.cfg, on_progress=_on_progress, probe_containers=True)
+        except Exception:
+            return
+
+        if not self.is_running:
+            return
+        try:
+            self.call_from_thread(self._on_tool_check_finished, report)
+        except Exception:
+            return
+
+    def _on_tool_check_progress(self, step: int, total: int, label: str) -> None:
+        if not self.is_mounted:
+            return
+        self.query_one("#tool-status-bar", ToolStatusBar).set_checking(step, total, label)
+
+    def _on_tool_check_finished(self, report: ToolCheckReport) -> None:
+        self.tool_report = report
+        if not self.is_mounted:
+            return
+        self.query_one("#tool-status-bar", ToolStatusBar).set_report(report)
+
+    def on_tool_status_bar_clicked(self, _: ToolStatusBar.Clicked) -> None:
+        self.action_show_tool_updates()
 
     def _check_external_updates(self) -> None:
         latest_now = read_pointer(self.secdash_home, "latest")
@@ -768,6 +834,14 @@ class SecDashApp(App[None]):
             ),
             _on_explorer_closed,
         )
+
+    def action_show_tool_updates(self) -> None:
+        def _on_tools_closed(updated_report: ToolCheckReport | None) -> None:
+            if updated_report is not None:
+                self.tool_report = updated_report
+                self.query_one("#tool-status-bar", ToolStatusBar).set_report(updated_report)
+
+        self.push_screen(ToolUpdatesModal(self.cfg, self.tool_report), _on_tools_closed)
 
     def action_show_help(self) -> None:
         self.push_screen(HelpModal())

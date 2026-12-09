@@ -34,7 +34,8 @@ from secdash.discover import PRUNE_DIR_NAMES, DiscoveredRepo, discover_repositor
 from secdash.models import Finding, RepoState, SeverityLevel, TriageEntry, TriageState
 from secdash.state import DashboardSnapshot, load_current_state
 from secdash.store import is_scan_locked
-from secdash.tui.widgets import format_severity_cell
+from secdash.toolcheck import ToolCheckReport, ToolVersionItem, check_all_tools, pull_docker_images
+from secdash.tui.widgets import format_severity_cell, format_tool_status_badge
 
 
 class TriageModal(ModalScreen[tuple[TriageState | None, str] | None]):
@@ -174,7 +175,9 @@ class LiveScanModal(ModalScreen[int | None]):
         log_widget.write(line)
 
         step_label = self.query_one("#scan-step", Static)
-        if "Trivy (" in line:
+        if "Checking tool container versions" in line:
+            step_label.update("Chequeando actualizaciones de contenedores de herramientas…")
+        elif "Trivy (" in line:
             step_label.update("Ejecutando Trivy (CVEs y misconfiguraciones)…")
         elif "Gitleaks (" in line:
             step_label.update("Ejecutando Gitleaks (historial Git y árbol actual)…")
@@ -797,6 +800,211 @@ class GlobalRulesScreen(Screen[tuple[str, str] | None]):
         self.dismiss(None)
 
 
+class ToolUpdatesModal(ModalScreen[ToolCheckReport | None]):
+    """Ventana modal (tecla 'u') que muestra las versiones de contenedores, herramientas y paquetes y permite actualizarlos."""
+
+    BINDINGS = [
+        Binding("escape", "close", "Cerrar"),
+        Binding("q", "close", "Cerrar"),
+        Binding("u", "close", "Cerrar", show=False),
+        Binding("r", "recheck", "Re-comprobar"),
+        Binding("p", "pull_pending", "Actualizar imágenes"),
+        Binding("P", "pull_all", "Pull completo", show=False),
+    ]
+
+    def __init__(self, config: SecDashConfig, initial_report: ToolCheckReport | None = None) -> None:
+        super().__init__()
+        self.config = config
+        self.report: ToolCheckReport | None = initial_report
+        self._busy = False
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="modal-dialog modal-xwide"):
+            yield Label("SecDash — Versiones de Herramientas y Contenedores Docker", id="tools-title", classes="modal-title")
+            yield Static("Preparando verificación de herramientas…", id="tools-summary")
+            yield DataTable(id="tools-table", cursor_type="row", zebra_stripes=True)
+            yield RichLog(id="tools-pull-log", wrap=True, highlight=False, markup=False)
+            with Horizontal(classes="modal-buttons"):
+                yield Button("Re-comprobar (r)", variant="default", id="btn-tools-recheck")
+                yield Button("Actualizar Docker (p)", variant="warning", id="btn-tools-pull")
+                yield Button("Pull todas (P)", variant="default", id="btn-tools-pull-all")
+                yield Button("Cerrar (Esc)", variant="primary", id="btn-tools-close")
+
+    def on_mount(self) -> None:
+        tbl = self.query_one("#tools-table", DataTable)
+        tbl.add_columns("Tipo", "Herramienta", "Imagen / Origen", "Instalada", "Última", "Estado", "Detalle")
+        tbl.focus()
+        if self.report is not None:
+            self._render_report(self.report)
+        else:
+            self.action_recheck()
+
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        for btn_id in ("#btn-tools-recheck", "#btn-tools-pull", "#btn-tools-pull-all"):
+            self.query_one(btn_id, Button).disabled = busy
+
+    def _update_progress(self, step: int, total: int, label: str) -> None:
+        summary = self.query_one("#tools-summary", Static)
+        txt = Text()
+        txt.append("⟳ Chequeando actualizaciones de herramientas… ", style="bold #4cc9f0")
+        txt.append(f"[{step}/{total}] {label}", style="#e2e8f0")
+        summary.update(txt)
+
+    def _render_report(self, report: ToolCheckReport) -> None:
+        self.report = report
+        summary = self.query_one("#tools-summary", Static)
+        headline, tone = report.summary_headline()
+        tone_style = "bold #ffb703" if tone == "warn" else ("#4cc9f0" if tone == "info" else "bold #06d6a0")
+        txt = Text()
+        txt.append(headline + "\n", style=tone_style)
+        txt.append(
+            f"Comprobado: {report.checked_at_iso}  ·  "
+            "[r] Re-comprobar online  ·  [p] Actualizar contenedores pendientes  ·  [P] Forzar docker pull de todos",
+            style="dim #94a3b8",
+        )
+        summary.update(txt)
+
+        pull_btn = self.query_one("#btn-tools-pull", Button)
+        pending_cnt = len(report.pullable_images)
+        pull_btn.label = f"Actualizar Docker ({pending_cnt}) (p)" if pending_cnt > 0 else "Actualizar Docker (p)"
+        pull_btn.variant = "warning" if pending_cnt > 0 else "default"
+
+        tbl = self.query_one("#tools-table", DataTable)
+        tbl.clear()
+        kind_labels = {
+            "docker": ("DOCKER", "bold #4cc9f0"),
+            "python": ("PYTHON", "bold #c77dff"),
+            "host": ("HOST", "dim #94a3b8"),
+        }
+        for item in report.items:
+            k_lbl, k_style = kind_labels.get(item.kind, (item.kind.upper(), "dim"))
+            short_target = item.target if len(item.target) <= 32 else ("…" + item.target[-31:])
+            short_detail = item.detail if len(item.detail) <= 50 else (item.detail[:49] + "…")
+            tbl.add_row(
+                Text(k_lbl, style=k_style),
+                Text(item.label, style="bold"),
+                short_target,
+                item.local_version,
+                item.latest_version,
+                format_tool_status_badge(item.status),
+                Text(short_detail, style="dim"),
+                key=item.id,
+            )
+
+    @work(thread=True, exclusive=True, group="modal-toolcheck")
+    def _run_check_worker(self) -> None:
+        def _progress(step: int, total: int, label: str) -> None:
+            if self.app.is_running and self.is_mounted:
+                self.app.call_from_thread(self._update_progress, step, total, label)
+
+        report = check_all_tools(self.config, on_progress=_progress, probe_containers=True)
+        if self.app.is_running and self.is_mounted:
+            self.app.call_from_thread(self._finish_check, report)
+
+    def _finish_check(self, report: ToolCheckReport) -> None:
+        self._set_busy(False)
+        self._render_report(report)
+
+    def _append_pull_line(self, line: str) -> None:
+        log_widget = self.query_one("#tools-pull-log", RichLog)
+        log_widget.add_class("-visible")
+        log_widget.write(line)
+
+    @work(thread=True, exclusive=True, group="modal-toolcheck")
+    def _run_pull_worker(self, images: list[str]) -> None:
+        def _on_line(text: str) -> None:
+            if self.app.is_running and self.is_mounted:
+                self.app.call_from_thread(self._append_pull_line, text)
+
+        rc = pull_docker_images(images, on_line=_on_line)
+        if self.app.is_running and self.is_mounted:
+            self.app.call_from_thread(
+                self._append_pull_line,
+                "Re-verificando versiones tras actualizar contenedores…",
+            )
+        report = check_all_tools(
+            self.config,
+            on_progress=lambda s, t, lbl: (
+                self.app.call_from_thread(self._update_progress, s, t, lbl)
+                if (self.app.is_running and self.is_mounted)
+                else None
+            ),
+            probe_containers=True,
+        )
+        if self.app.is_running and self.is_mounted:
+            self.app.call_from_thread(self._finish_pull, rc, report)
+
+    def _finish_pull(self, rc: int, report: ToolCheckReport) -> None:
+        self._set_busy(False)
+        self._render_report(report)
+        if rc == 0:
+            self.notify("Contenedores Docker actualizados y verificados.")
+        else:
+            self.notify("Algunas imágenes no pudieron actualizarse; revisa el registro inferior.", severity="warning")
+
+    def action_recheck(self) -> None:
+        if self._busy:
+            return
+        self._set_busy(True)
+        self._update_progress(0, 1, "Iniciando…")
+        self._run_check_worker()
+
+    def action_pull_pending(self) -> None:
+        if self._busy:
+            return
+        if self.report is None:
+            self.action_recheck()
+            return
+        if not self.report.docker_daemon_running:
+            self.notify("El daemon de Docker no está activo.", severity="warning")
+            return
+        targets = self.report.pullable_images
+        if not targets:
+            self.notify("Todas las imágenes Docker configuradas ya están en su último digest. Usa 'P' para forzar pull.")
+            return
+        self._set_busy(True)
+        log_widget = self.query_one("#tools-pull-log", RichLog)
+        log_widget.clear()
+        log_widget.add_class("-visible")
+        self._run_pull_worker(targets)
+
+    def action_pull_all(self) -> None:
+        if self._busy:
+            return
+        if self.report is not None and not self.report.docker_daemon_running:
+            self.notify("El daemon de Docker no está activo.", severity="warning")
+            return
+        all_imgs: list[str] = []
+        source_items: Sequence[ToolVersionItem] = self.report.docker_items if self.report else ()
+        for it in source_items:
+            if it.target not in all_imgs:
+                all_imgs.append(it.target)
+        if not all_imgs:
+            all_imgs = list(dict.fromkeys(self.config.docker_images.values()))
+        self._set_busy(True)
+        log_widget = self.query_one("#tools-pull-log", RichLog)
+        log_widget.clear()
+        log_widget.add_class("-visible")
+        self._run_pull_worker(all_imgs)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "btn-tools-recheck":
+            self.action_recheck()
+        elif event.button.id == "btn-tools-pull":
+            self.action_pull_pending()
+        elif event.button.id == "btn-tools-pull-all":
+            self.action_pull_all()
+        elif event.button.id == "btn-tools-close":
+            self.action_close()
+
+    def action_close(self) -> None:
+        if self._busy:
+            self.notify("Espera a que termine la operación actual antes de cerrar.", severity="warning")
+            return
+        self.dismiss(self.report)
+
+
 class HelpModal(ModalScreen[None]):
     """Guía rápida (tecla '?') de atajos de teclado y sintaxis de búsqueda."""
 
@@ -820,6 +1028,7 @@ class HelpModal(ModalScreen[None]):
             "  [bold]c[/bold]           Copiar `archivo:línea` o comando `git show` al portapapeles\n"
             "  [bold]f[/bold]           Clasificar hallazgo en Triage (falso positivo / aceptado)\n"
             "  [bold]r[/bold]           Re-escanear en vivo el repositorio seleccionado\n"
+            "  [bold]u[/bold]           Ver estado de versiones y actualizar contenedores Docker de herramientas\n"
             "  [bold]t[/bold]           Cambiar tema de color de la terminal en vivo\n"
             "  [bold]R[/bold]           Recargar estado desde disco manualmente\n"
             "  [bold]q[/bold]           Salir de SecDash\n\n"

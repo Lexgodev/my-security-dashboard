@@ -1,4 +1,4 @@
-"""Interfaz de línea de comandos (`secdash`): subcomandos tui, collect, status, init y web."""
+"""Interfaz de línea de comandos (`secdash`): subcomandos tui, collect, status, tools, init y web."""
 
 from __future__ import annotations
 
@@ -11,8 +11,9 @@ from pathlib import Path
 
 from secdash import severity
 from secdash.collect import collect_run
-from secdash.config import find_project_root, get_secdash_home
+from secdash.config import find_project_root, get_secdash_home, load_config
 from secdash.state import load_current_state
+from secdash.toolcheck import check_all_tools, load_last_tool_report, pull_docker_images
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -36,6 +37,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     status_parser = subparsers.add_parser("status", help="Muestra resumen rápido en consola con Rich")
     status_parser.add_argument("--json", action="store_true", help="Imprime salida estructurada en JSON")
+    status_parser.add_argument(
+        "--check-tools",
+        action="store_true",
+        help="Comprueba en vivo si hay actualizaciones de herramientas y contenedores Docker",
+    )
+
+    tools_parser = subparsers.add_parser(
+        "tools",
+        help="Comprueba si las herramientas, contenedores Docker y dependencias están en su última versión",
+    )
+    tools_parser.add_argument("--json", action="store_true", help="Imprime el informe de versiones en JSON")
+    tools_parser.add_argument(
+        "--pull",
+        action="store_true",
+        help="Actualiza con 'docker pull' los contenedores desactualizados o no descargados",
+    )
+    tools_parser.add_argument(
+        "--pull-all",
+        action="store_true",
+        help="Fuerza 'docker pull' sobre todas las imágenes Docker configuradas",
+    )
 
     init_parser = subparsers.add_parser("init", help="Inicializa ~/.secdash/config y ~/.secdash/scanignore")
     init_parser.add_argument("--force", action="store_true", help="Sobrescribe archivos existentes")
@@ -83,8 +105,11 @@ def _cmd_init(home: Path, force: bool) -> int:
     return 0
 
 
-def _cmd_status(home: Path, as_json: bool) -> int:
+def _cmd_status(home: Path, as_json: bool, *, check_tools: bool = False) -> int:
     snapshot = load_current_state(home)
+    cfg = load_config(home)
+    tools_info = check_all_tools(cfg).to_dict() if check_tools else load_last_tool_report(home)
+
     if as_json:
         if hasattr(sys.stdout, "reconfigure"):
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -93,6 +118,7 @@ def _cmd_status(home: Path, as_json: bool) -> int:
             "run_id": snapshot.base_run.run_id if snapshot.base_run else None,
             "latest_run_id": snapshot.latest_run_id,
             "scan_in_progress": snapshot.scan_in_progress,
+            "tool_updates": tools_info,
             "totals": {
                 "repos": snapshot.totals.repos,
                 "scanned": snapshot.totals.scanned,
@@ -149,6 +175,10 @@ def _cmd_status(home: Path, as_json: bool) -> int:
     )
     if snapshot.totals.failed:
         header_line += f" · [bold #ef476f]{snapshot.totals.failed} con fallo/timeout[/bold #ef476f]"
+    if tools_info and tools_info.get("headline"):
+        t_tone = tools_info.get("tone")
+        t_color = "#ffb703" if t_tone == "warn" else ("#4cc9f0" if t_tone == "info" else "#06d6a0")
+        header_line += f"\n[{t_color}]{tools_info['headline']}[/{t_color}]"
 
     table = Table(box=None, pad_edge=False, show_header=True, header_style="bold #4cc9f0")
     table.add_column("", width=2)
@@ -208,6 +238,87 @@ def _cmd_status(home: Path, as_json: bool) -> int:
     return 0
 
 
+def _cmd_tools(home: Path, *, as_json: bool, do_pull: bool, pull_all: bool) -> int:
+    cfg = load_config(home)
+    if as_json and not (do_pull or pull_all):
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        report = check_all_tools(cfg, probe_containers=True)
+        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+        return 0
+
+    from rich.console import Console
+    from rich.panel import Panel
+    from rich.status import Status
+    from rich.table import Table
+    from rich.text import Text
+
+    from secdash.tui.widgets import format_tool_status_badge
+
+    console = Console()
+    with Status("[bold #4cc9f0]Chequeando actualizaciones de herramientas…[/bold #4cc9f0]", console=console) as st:
+        report = check_all_tools(
+            cfg,
+            on_progress=lambda step, tot, lbl: st.update(
+                f"[bold #4cc9f0]Chequeando actualizaciones de herramientas ({step}/{tot}: {lbl})…[/bold #4cc9f0]"
+            ),
+            probe_containers=True,
+        )
+
+    pull_rc = 0
+    if do_pull or pull_all:
+        targets = (
+            list(dict.fromkeys(it.target for it in report.docker_items))
+            if pull_all
+            else report.pullable_images
+        )
+        if targets:
+            console.print(f"[bold #ffb703]Actualizando {len(targets)} imagen(es) Docker…[/bold #ffb703]")
+            pull_rc = pull_docker_images(targets, on_line=lambda line: console.print(f"  [dim]{line}[/dim]"))
+            report = check_all_tools(cfg, probe_containers=True)
+        elif not as_json:
+            console.print("[bold #06d6a0]✔ Todas las imágenes Docker ya están sincronizadas con el registro.[/bold #06d6a0]")
+
+    if as_json:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+        return pull_rc
+
+    headline, tone = report.summary_headline()
+    border = "#ffb703" if tone == "warn" else ("#4cc9f0" if tone == "info" else "#06d6a0")
+    console.print(
+        Panel(
+            f"[bold]{headline}[/bold]\n[dim]Comprobado: {report.checked_at_iso}[/dim]",
+            title="SecDash — Estado de Herramientas y Contenedores",
+            border_style=border,
+        )
+    )
+
+    table = Table(box=None, pad_edge=False, show_header=True, header_style="bold #4cc9f0")
+    table.add_column("Tipo", width=8)
+    table.add_column("Herramienta", style="bold")
+    table.add_column("Imagen / Origen")
+    table.add_column("Instalada")
+    table.add_column("Última")
+    table.add_column("Estado")
+    table.add_column("Detalle")
+
+    kind_styles = {"docker": "bold #4cc9f0", "python": "bold #c77dff", "host": "dim"}
+    for it in report.items:
+        table.add_row(
+            Text(it.kind.upper(), style=kind_styles.get(it.kind, "dim")),
+            it.label,
+            it.target,
+            it.local_version,
+            it.latest_version,
+            format_tool_status_badge(it.status),
+            Text(it.detail, style="dim"),
+        )
+    console.print(table)
+    return pull_rc
+
+
 def _cmd_web(host: str, port: int) -> int:
     try:
         from textual_serve.server import Server  # type: ignore[import-not-found]
@@ -249,7 +360,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_init(home, force=bool(args.force))
 
     if command == "status":
-        return _cmd_status(home, as_json=bool(args.json))
+        return _cmd_status(home, as_json=bool(args.json), check_tools=bool(args.check_tools))
+
+    if command == "tools":
+        return _cmd_tools(
+            home,
+            as_json=bool(args.json),
+            do_pull=bool(args.pull),
+            pull_all=bool(args.pull_all),
+        )
 
     if command == "web":
         return _cmd_web(host=args.host, port=args.port)

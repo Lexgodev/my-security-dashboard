@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from rich.text import Text
+from textual.events import Click
+from textual.message import Message
 from textual.widgets import Static
 
 from secdash import severity
 from secdash.models import Finding, RepoState, SeverityLevel, TriageEntry
+from secdash.toolcheck import ToolCheckReport, ToolCheckStatus
 
 
 class KpiCard(Static):
@@ -18,6 +21,82 @@ class KpiCard(Static):
             self.remove_class(cls)
         if tone in ("ok", "warn", "alert"):
             self.add_class(f"-{tone}")
+
+
+class ToolStatusBar(Static):
+    """Barra de estado inferior que muestra la comprobación de actualizaciones de herramientas al abrir la app."""
+
+    class Clicked(Message):
+        """Evento emitido al hacer clic sobre la barra de estado de herramientas."""
+
+    def on_click(self, event: Click) -> None:
+        event.stop()
+        self.post_message(self.Clicked())
+
+    def _set_tone(self, tone: str | None) -> None:
+        for cls in ("-checking", "-ok", "-warn", "-info"):
+            self.remove_class(cls)
+        if tone in ("checking", "ok", "warn", "info"):
+            self.add_class(f"-{tone}")
+
+    def set_checking(self, step: int = 0, total: int = 0, current_label: str = "") -> None:
+        """Muestra el estado de progreso mientras se verifican contenedores y herramientas."""
+        self._set_tone("checking")
+        txt = Text()
+        txt.append(" ⟳ Chequeando actualizaciones de herramientas… ", style="bold #0b0e14 on #4cc9f0")
+        if total > 0:
+            bar_width = 12
+            filled = max(1, min(bar_width, round((step / total) * bar_width))) if step > 0 else 0
+            txt.append("  ")
+            txt.append("━" * filled, style="bold #00f5d4")
+            txt.append("─" * (bar_width - filled), style="dim #4a5568")
+            txt.append(f" {step}/{total}", style="bold #4cc9f0")
+            if current_label:
+                txt.append(f" · {current_label}", style="dim #e2e8f0")
+        self.update(txt)
+
+    def set_report(self, report: ToolCheckReport) -> None:
+        """Renderiza el resultado final de la verificación de herramientas."""
+        headline, tone = report.summary_headline()
+        self._set_tone(tone)
+        txt = Text()
+        if tone == "warn":
+            txt.append(" HERRAMIENTAS ", style="bold #0b0e14 on #ffb703")
+            txt.append(f"  {headline}", style="bold #ffb703")
+            txt.append("  ·  [u] Ver detalle / Actualizar", style="bold #4cc9f0")
+        elif tone == "info":
+            txt.append(" HERRAMIENTAS ", style="bold #0b0e14 on #4cc9f0")
+            txt.append(f"  {headline}", style="#e2e8f0")
+            txt.append("  ·  [u] Ver versiones", style="dim #4cc9f0")
+        else:
+            txt.append(" HERRAMIENTAS ", style="bold #0b0e14 on #06d6a0")
+            txt.append(f"  {headline}", style="#06d6a0")
+            txt.append("  ·  [u] Ver versiones", style="dim #94a3b8")
+        self.update(txt)
+
+    def set_disabled(self) -> None:
+        """Muestra aviso discreto cuando CHECK_TOOL_UPDATES=no."""
+        self._set_tone("info")
+        txt = Text()
+        txt.append(" HERRAMIENTAS ", style="bold #e2e8f0 on #292e42")
+        txt.append("  Verificación automática desactivada (CHECK_TOOL_UPDATES=no)", style="dim")
+        txt.append("  ·  [u] Comprobar manualmente", style="#4cc9f0")
+        self.update(txt)
+
+
+def format_tool_status_badge(status: ToolCheckStatus) -> Text:
+    """Devuelve una celda Rich estilizada para el estado de versión de una herramienta."""
+    mapping: dict[ToolCheckStatus, tuple[str, str]] = {
+        "up_to_date": ("✔ Al día", "bold #06d6a0"),
+        "update_available": ("⬆ Actualizar", "bold #ffb703"),
+        "upstream_ahead": ("ℹ Tag al día*", "bold #4cc9f0"),
+        "not_pulled": ("⬇ Sin descargar", "bold #ff9f1c"),
+        "missing": ("✖ Falta", "bold #ef476f"),
+        "offline": ("○ Sin red", "dim #94a3b8"),
+        "docker_unavailable": ("⚠ Sin Docker", "bold #ef476f"),
+    }
+    label, style = mapping.get(status, (status, "dim"))
+    return Text(label, style=style)
 
 
 def build_severity_bar(counts: dict[SeverityLevel, int], width: int = 16) -> Text:
