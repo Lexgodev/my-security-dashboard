@@ -1,0 +1,15 @@
+# ==============================================================================
+# SecDash - Exclusiones de repositorios (~/.secdash/scanignore)
+# Un patrón glob por línea evaluado sobre la ruta relativa del repositorio.
+# Los repositorios coincidentes quedan registrados como 'skipped' en run.tsv.
+# ==============================================================================
+
+# Repositorios archivados, forks o copias antiguas
+archive/*
+forks/*
+*-old
+*-backup
+sandbox/*
+
+# Excluir el propio dashboard si está dentro de SCAN_ROOTS y no deseas escanearlo
+*my-security-dashboard

@@ -1,0 +1,54 @@
+# ==============================================================================
+# SecDash - Configuración global (~/.secdash/config)
+# Formato KEY=VALUE compatible con Bash (source) y el parser de Python.
+# ==============================================================================
+
+# Carpetas raíz donde buscar repositorios Git (array leído por bin/run-all.sh)
+SCAN_ROOTS=(
+  "C:/Users/alexander.gomez/projects/LOCALES"
+)
+
+# Profundidad máxima de búsqueda de carpetas/archivos .git
+MAX_DEPTH=3
+
+# Tiempo máximo permitido por repositorio antes de abortar y limpiar contenedores
+SCAN_TIMEOUT="30m"
+
+# Segundos máximos de espera si Docker Desktop necesita arrancar automáticamente
+DOCKER_WAIT=180
+
+# Cantidad de carpetas <repo>/analysis/<rama>_<ts> a conservar por repositorio
+KEEP_ANALYSIS_PER_REPO=10
+
+# Cantidad de ejecuciones históricas a conservar en ~/.secdash/runs/
+KEEP_RUNS=90
+
+# Mostrar notificación del sistema al terminar una ejecución (yes | no)
+NOTIFY="yes"
+
+# Hora por defecto para la tarea programada diaria (formato 24h HH:MM)
+SCHEDULE_TIME="09:00"
+
+# Imágenes Docker opcionales (sobrescriben los valores por defecto de security-scan.sh)
+TRIVY_IMAGE="aquasec/trivy:latest"
+GITLEAKS_IMAGE="zricethezav/gitleaks:latest"
+SEMGREP_IMAGE="semgrep/semgrep:latest"
+OSV_IMAGE="ghcr.io/google/osv-scanner:latest"
+HADOLINT_IMAGE="hadolint/hadolint:latest"
+NODE_IMAGE="node:alpine"
+COMPOSER_IMAGE="composer:latest"
+
+# Máximo de proyectos (carpetas con package.json / composer.json y su lockfile) auditados
+# por herramienta (npm audit y composer audit) en cada repositorio
+MAX_AUDIT_DIRS=50
+
+# --- Claves compartidas entre Bash y Python ---
+
+# Ruta a Git Bash en Windows (evita invocar C:/Windows/System32/bash.exe de WSL)
+BASH_PATH="C:/Program Files/Git/bin/bash.exe"
+
+# Comando para abrir un hallazgo en la línea exacta desde la TUI (tecla 'o')
+EDITOR_CMD='code -g "{path}:{line}"'
+
+# Tema visual inicial de la TUI (secops-neon | tokyo-night | terminal-classic)
+TUI_THEME="secops-neon"

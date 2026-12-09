@@ -1,0 +1,349 @@
+/* ==========================================================================
+   SecDash TUI Stylesheet (app.tcss)
+   Usa tokens semánticos de Textual Theme para cambiar de paleta en caliente (t)
+   ========================================================================== */
+
+Screen {
+    layout: vertical;
+    background: $background;
+    color: $foreground;
+}
+
+Header {
+    background: $panel;
+    color: $primary;
+    text-style: bold;
+}
+
+Footer {
+    background: $panel;
+}
+
+/* --- Franja superior de 5 tarjetas KPI --- */
+#cards {
+    height: 5;
+    padding: 0 1;
+    margin: 0;
+}
+
+.card {
+    width: 1fr;
+    background: $surface;
+    border: round $secondary 60%;
+    content-align: center middle;
+    text-align: center;
+    color: $foreground;
+    margin: 0 1 0 0;
+}
+
+.card.-ok {
+    border: round $success;
+}
+
+.card.-warn {
+    border: round $warning;
+}
+
+.card.-alert {
+    border: heavy $error;
+    background: $error 12%;
+}
+
+/* --- Cuerpo dividido: Repositorios (izquierda) + Panel Derecho --- */
+#main {
+    height: 1fr;
+    padding: 0 1;
+}
+
+#repos {
+    width: 44;
+    background: $surface;
+    border: round $panel;
+    margin: 0 1 0 0;
+}
+
+#repos:focus {
+    border: round $primary;
+}
+
+#right-pane {
+    width: 1fr;
+    height: 1fr;
+}
+
+#repo-banner {
+    height: auto;
+    min-height: 3;
+    padding: 0 1;
+    margin: 0 0 1 0;
+    background: $surface;
+    border: round $secondary 50%;
+}
+
+#tabs {
+    width: 1fr;
+    height: 1fr;
+    background: $surface;
+    border: round $panel;
+    padding: 0 1;
+}
+
+/* --- Pestaña Hallazgos y buscador rápido ('/') --- */
+#filter {
+    display: none;
+    margin: 0 0 1 0;
+    background: $panel;
+    border: tall $primary;
+}
+
+#filter.-visible {
+    display: block;
+}
+
+#findings {
+    height: 1fr;
+    background: $surface;
+}
+
+#findings:focus {
+    border: round $primary;
+}
+
+/* --- Pestaña Detalle --- */
+#detail-scroll {
+    height: 1fr;
+    background: $panel;
+    border: round $secondary 35%;
+}
+
+#detail {
+    padding: 1 2;
+    height: auto;
+}
+
+/* --- Pestaña Reportes Markdown --- */
+#report-select {
+    margin: 0 0 1 0;
+}
+
+#report {
+    height: 1fr;
+    background: $background;
+}
+
+/* --- Pestaña Historial --- */
+#trend-label {
+    padding: 1 2 0 2;
+    color: $secondary;
+    text-style: bold;
+}
+
+#trend {
+    height: 5;
+    margin: 0 2 1 2;
+}
+
+Sparkline > .sparkline--max-color {
+    color: $error;
+}
+
+Sparkline > .sparkline--min-color {
+    color: $primary;
+}
+
+#history {
+    height: 1fr;
+}
+
+/* --- Vista Global por Regla (GlobalRulesScreen) --- */
+#global-banner {
+    background: $panel;
+    color: $primary;
+    padding: 0 2;
+    height: 2;
+    content-align: left middle;
+    text-style: bold;
+}
+
+#global-body {
+    height: 1fr;
+    padding: 0 1;
+}
+
+#global-rules {
+    height: 1fr;
+    background: $surface;
+    border: round $primary;
+}
+
+#global-sub-header {
+    padding: 1 1 0 1;
+    color: $secondary;
+    text-style: bold;
+}
+
+#global-findings {
+    height: 1fr;
+    background: $surface;
+    border: round $panel;
+}
+
+/* --- Explorador de Directorios y Repositorios (DirectoryExplorerScreen) --- */
+#dir-banner {
+    background: $panel;
+    color: $primary;
+    padding: 0 2;
+    height: 2;
+    content-align: left middle;
+    text-style: bold;
+}
+
+#dir-toolbar {
+    height: auto;
+    padding: 1 1 0 1;
+    align: left middle;
+}
+
+#btn-dir-up {
+    margin: 0 1 0 0;
+}
+
+#dir-path-input {
+    width: 1fr;
+    margin: 0 1 0 0;
+    background: $surface;
+    border: tall $secondary 60%;
+}
+
+#dir-path-input:focus {
+    border: tall $primary;
+}
+
+#btn-dir-load {
+    margin: 0 1 0 0;
+}
+
+#dir-roots-select {
+    width: 34;
+}
+
+#dir-body {
+    height: 1fr;
+    padding: 1 1 0 1;
+}
+
+#dir-tree-pane {
+    width: 38;
+    height: 1fr;
+    margin: 0 1 1 0;
+    background: $surface;
+    border: round $panel;
+    padding: 0 1;
+}
+
+.dir-pane-label {
+    color: $secondary;
+    text-style: bold;
+    padding: 0 0 1 0;
+}
+
+#dir-tree {
+    height: 1fr;
+    background: $surface;
+}
+
+#dir-tree:focus {
+    border: round $primary;
+}
+
+#dir-repos-pane {
+    width: 1fr;
+    height: 1fr;
+    margin: 0 0 1 0;
+}
+
+#dir-summary-bar {
+    height: auto;
+    min-height: 2;
+    padding: 0 1;
+    margin: 0 0 1 0;
+    background: $surface;
+    border: round $secondary 50%;
+    content-align: left middle;
+}
+
+#dir-repos-table {
+    height: 1fr;
+    background: $surface;
+    border: round $panel;
+}
+
+#dir-repos-table:focus {
+    border: round $primary;
+}
+
+#dir-actions {
+    height: auto;
+    margin: 1 0 0 0;
+    align: right middle;
+}
+
+#dir-actions Button {
+    margin: 0 0 0 1;
+}
+
+/* --- Ventanas Modales (Triage, Escaneo en vivo, Ayuda) --- */
+TriageModal, LiveScanModal, HelpModal {
+    align: center middle;
+    background: #000000 65%;
+}
+
+.modal-dialog {
+    width: 78;
+    height: auto;
+    max-height: 88%;
+    background: $surface;
+    border: heavy $primary;
+    padding: 1 2;
+}
+
+.modal-wide {
+    width: 96;
+}
+
+.modal-title {
+    text-style: bold;
+    color: $primary;
+    margin: 0 0 1 0;
+}
+
+.modal-subtitle {
+    color: $secondary;
+    margin: 0 0 1 0;
+}
+
+.modal-field-label {
+    margin: 1 0 0 0;
+    text-style: bold;
+}
+
+.modal-buttons {
+    height: auto;
+    margin: 1 0 0 0;
+    align: right middle;
+}
+
+.modal-buttons Button {
+    margin: 0 0 0 1;
+}
+
+#scan-log {
+    height: 20;
+    background: $background;
+    border: round $panel;
+    padding: 0 1;
+}
+
+#help-content {
+    padding: 0 1;
+}

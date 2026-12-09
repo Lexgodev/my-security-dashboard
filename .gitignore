@@ -1,0 +1,28 @@
+# Entornos virtuales y artefactos de Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Reportes locales del escáner
+analysis/
+
+# Datos de ejecución si se redirige SECDASH_HOME localmente
+.secdash/
+
+# Documentos de trabajo / borradores locales
+idea-app.docx
+~$*.docx
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

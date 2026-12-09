@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "generator": {
+    "name": "security-scan.sh",
+    "version": "1.1.0"
+  },
+  "repo": {
+    "name": "sample-backend-api",
+    "branch": "main",
+    "commit": "a1b2c3d",
+    "dirty": false
+  },
+  "scanned_at": "2026-12-03 09:00:12",
+  "scanned_at_iso": "2026-12-03T09:00:12-0300",
+  "tools": [
+    {
+      "id": "trivy",
+      "label": "Trivy",
+      "status": "ok",
+      "report": "trivy.md",
+      "total": 1
+    },
+    {
+      "id": "gitleaks",
+      "label": "Gitleaks",
+      "status": "ok",
+      "report": "gitleaks.md",
+      "total": 1
+    },
+    {
+      "id": "semgrep",
+      "label": "Semgrep",
+      "status": "ok",
+      "report": "semgrep.md",
+      "total": 1
+    },
+    {
+      "id": "npm-audit",
+      "label": "npm audit",
+      "status": "ok",
+      "report": "npm-audit.md",
+      "total": 0
+    }
+  ],
+  "totals": {
+    "findings": 3,
+    "by_severity": {
+      "CRITICAL": 1,
+      "HIGH": 1,
+      "MEDIUM": 1,
+      "LOW": 0,
+      "INFO": 0
+    }
+  },
+  "findings": [
+    {
+      "id": "9a1f2c3d4e5b6a70",
+      "tool": "trivy",
+      "scope": "worktree",
+      "severity": "CRITICAL",
+      "native_severity": "CRITICAL",
+      "rule": "CVE-2026-0001",
+      "file": "package-lock.json",
+      "line": null,
+      "title": "Prototype pollution in sample-pkg",
+      "commit": null,
+      "package": "sample-pkg",
+      "installed": "1.2.0",
+      "fixed": "1.2.4"
+    },
+    {
+      "id": "3f9a1c0be2d47a61",
+      "tool": "gitleaks",
+      "scope": "history",
+      "severity": "HIGH",
+      "native_severity": "SECRET",
+      "rule": "generic-api-key",
+      "file": "config/legacy.env.example",
+      "line": 14,
+      "title": "Detected a Generic API Key",
+      "commit": "89ab01cd",
+      "package": null,
+      "installed": null,
+      "fixed": null
+    },
+    {
+      "id": "7b2e4d8a1c9f0e32",
+      "tool": "semgrep",
+      "scope": "worktree",
+      "severity": "MEDIUM",
+      "native_severity": "WARNING",
+      "rule": "javascript.lang.security.audit.bypass-tls",
+      "file": "src/http/client.js",
+      "line": 26,
+      "title": "TLS certificate verification disabled",
+      "commit": null,
+      "package": null,
+      "installed": null,
+      "fixed": null
+    }
+  ]
+}
