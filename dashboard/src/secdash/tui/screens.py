@@ -24,12 +24,14 @@ from textual.widgets import (
     RadioSet,
     RichLog,
     Select,
+    SelectionList,
     Static,
 )
+from textual.widgets.selection_list import Selection
 
 from secdash import severity
 from secdash.actions import build_copy_reference, open_in_editor, run_repo_rescan
-from secdash.config import SecDashConfig, normalize_host_path
+from secdash.config import ALL_SCANNER_TOOL_IDS, SCANNER_TOOLS, SecDashConfig, normalize_host_path
 from secdash.discover import PRUNE_DIR_NAMES, DiscoveredRepo, discover_repositories
 from secdash.models import Finding, RepoState, SeverityLevel, TriageEntry, TriageState
 from secdash.state import DashboardSnapshot, load_current_state
@@ -117,6 +119,90 @@ class TriageModal(ModalScreen[tuple[TriageState | None, str] | None]):
         self.dismiss(None)
 
 
+class ScanOptionsModal(ModalScreen[list[str] | None]):
+    """Modal para elegir entre escaneo completo (todas las herramientas) o herramientas específicas."""
+
+    BINDINGS = [
+        Binding("escape", "cancel", "Cancelar"),
+    ]
+
+    def __init__(
+        self,
+        target_summary: str,
+        *,
+        initial_tools: Sequence[str] | None = None,
+    ) -> None:
+        super().__init__()
+        self.target_summary = target_summary
+        cleaned = [t for t in (initial_tools or ()) if t in ALL_SCANNER_TOOL_IDS]
+        self._use_custom = bool(cleaned and set(cleaned) != set(ALL_SCANNER_TOOL_IDS))
+        self._initial_selected = set(cleaned) if self._use_custom else {"gitleaks"}
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="modal-dialog modal-wide"):
+            yield Label("Opciones de Escaneo", classes="modal-title")
+            yield Static(f"Objetivo: {self.target_summary}", classes="modal-subtitle")
+            with RadioSet(id="scan-mode"):
+                yield RadioButton(
+                    "Escaneo completo (todas las herramientas)",
+                    value=not self._use_custom,
+                    id="rb-scan-all",
+                )
+                yield RadioButton(
+                    "Seleccionar herramientas específicas",
+                    value=self._use_custom,
+                    id="rb-scan-custom",
+                )
+            yield Label(
+                "Herramientas a ejecutar (Espacio para marcar/desmarcar):",
+                classes="modal-field-label",
+            )
+            selections = [
+                Selection(f"{label} — {desc}", tool_id, initial_state=(tool_id in self._initial_selected))
+                for tool_id, label, desc in SCANNER_TOOLS
+            ]
+            yield SelectionList[str](*selections, id="scan-tools-list", disabled=not self._use_custom)
+            with Horizontal(classes="modal-buttons"):
+                yield Button("Iniciar escaneo", variant="primary", id="btn-start-scan")
+                yield Button("Cancelar (Esc)", variant="default", id="btn-cancel-scan-opts")
+
+    def on_mount(self) -> None:
+        if self._use_custom:
+            self.query_one("#scan-tools-list", SelectionList).focus()
+        else:
+            self.query_one("#btn-start-scan", Button).focus()
+
+    def on_radio_set_changed(self, event: RadioSet.Changed) -> None:
+        if event.radio_set.id != "scan-mode":
+            return
+        tools_list = self.query_one("#scan-tools-list", SelectionList)
+        is_custom = event.pressed.id == "rb-scan-custom"
+        tools_list.disabled = not is_custom
+        if is_custom:
+            tools_list.focus()
+
+    def _submit(self) -> None:
+        radio_set = self.query_one("#scan-mode", RadioSet)
+        pressed = radio_set.pressed_button
+        if pressed is not None and pressed.id == "rb-scan-custom":
+            selected = list(self.query_one("#scan-tools-list", SelectionList).selected)
+            if not selected:
+                self.notify("Selecciona al menos una herramienta para escanear.", severity="warning")
+                return
+            self.dismiss(selected)
+            return
+        self.dismiss([])
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "btn-start-scan":
+            self._submit()
+        elif event.button.id == "btn-cancel-scan-opts":
+            self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class LiveScanModal(ModalScreen[int | None]):
     """Consola en tiempo real (tecla 'r') que transmite el escaneo de uno o varios repositorios."""
 
@@ -132,12 +218,14 @@ class LiveScanModal(ModalScreen[int | None]):
         config: SecDashConfig,
         *,
         targets: Sequence[tuple[str, Path]] | None = None,
+        tools: Sequence[str] | None = None,
     ) -> None:
         super().__init__()
         self.targets: list[tuple[str, Path]] = list(targets) if targets else [(repo_name, repo_path)]
         self.repo_name = self.targets[0][0]
         self.repo_path = self.targets[0][1]
         self.config = config
+        self.tools: list[str] = [t for t in (tools or ()) if t]
         self._exit_code: int | None = None
         self._finished = False
         self._dismissed = False
@@ -149,9 +237,10 @@ class LiveScanModal(ModalScreen[int | None]):
             if total == 1
             else f"⟳ Escaneando lote [1/{total}]: {self.repo_name}"
         )
+        tools_desc = ", ".join(self.tools) if self.tools else "todas"
         with Vertical(classes="modal-dialog modal-wide"):
             yield Label(initial_title, id="scan-title", classes="modal-title")
-            yield Static("Preparando contenedores Docker…", id="scan-step", classes="modal-subtitle")
+            yield Static(f"Preparando contenedores Docker (herramientas: {tools_desc})…", id="scan-step", classes="modal-subtitle")
             yield RichLog(id="scan-log", wrap=True, highlight=False, markup=False)
             with Horizontal(classes="modal-buttons"):
                 yield Button("Ejecutando…", id="btn-close-scan", variant="primary", disabled=True)
@@ -227,7 +316,7 @@ class LiveScanModal(ModalScreen[int | None]):
         last_rc = 0
         for idx, (t_name, t_path) in enumerate(self.targets, start=1):
             self.app.call_from_thread(self._set_active_target, idx, total, t_name, t_path)
-            rc = run_repo_rescan(t_path, self.config, on_line=handle_line)
+            rc = run_repo_rescan(t_path, self.config, on_line=handle_line, tools=self.tools)
             last_rc = rc
             if rc == 3:
                 self.app.call_from_thread(self._finish_scan, 3)
@@ -527,10 +616,17 @@ class DirectoryExplorerScreen(Screen[tuple[str | None, Path]]):
                 )
             self.query_one("#dir-repos-table", DataTable).focus()
 
-        self.app.push_screen(
-            LiveScanModal(first_name, first_path, self.config, targets=targets),
-            _on_scan_finished,
-        )
+        def _on_scan_options(selected_tools: list[str] | None) -> None:
+            if selected_tools is None:
+                self.query_one("#dir-repos-table", DataTable).focus()
+                return
+            self.app.push_screen(
+                LiveScanModal(first_name, first_path, self.config, targets=targets, tools=selected_tools),
+                _on_scan_finished,
+            )
+
+        target_summary = first_name if len(targets) == 1 else f"{len(targets)} repositorios"
+        self.app.push_screen(ScanOptionsModal(target_summary), _on_scan_options)
 
     # --- Eventos de Widgets -------------------------------------------------------
 
@@ -1027,7 +1123,7 @@ class HelpModal(ModalScreen[None]):
             "  [bold]o[/bold]           Abrir archivo y línea exacta en VS Code / editor\n"
             "  [bold]c[/bold]           Copiar `archivo:línea` o comando `git show` al portapapeles\n"
             "  [bold]f[/bold]           Clasificar hallazgo en Triage (falso positivo / aceptado)\n"
-            "  [bold]r[/bold]           Re-escanear en vivo el repositorio seleccionado\n"
+            "  [bold]r[/bold]           Re-escanear en vivo el repositorio seleccionado (completo o por herramientas)\n"
             "  [bold]u[/bold]           Ver estado de versiones y actualizar contenedores Docker de herramientas\n"
             "  [bold]t[/bold]           Cambiar tema de color de la terminal en vivo\n"
             "  [bold]R[/bold]           Recargar estado desde disco manualmente\n"

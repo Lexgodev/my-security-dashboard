@@ -315,7 +315,7 @@ Sparkline > .sparkline--min-color {
 }
 
 /* --- Ventanas Modales (Triage, Escaneo en vivo, Herramientas, Ayuda) --- */
-TriageModal, LiveScanModal, ToolUpdatesModal, HelpModal {
+TriageModal, ScanOptionsModal, LiveScanModal, ToolUpdatesModal, HelpModal {
     align: center middle;
     background: #000000 65%;
 }
@@ -392,6 +392,17 @@ TriageModal, LiveScanModal, ToolUpdatesModal, HelpModal {
 
 .modal-buttons Button {
     margin: 0 0 0 1;
+}
+
+#scan-tools-list {
+    height: 11;
+    background: $background;
+    border: round $panel;
+    padding: 0 1;
+}
+
+#scan-tools-list:focus {
+    border: round $primary;
 }
 
 #scan-log {

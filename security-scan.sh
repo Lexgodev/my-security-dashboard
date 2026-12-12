@@ -77,6 +77,84 @@ export MSYS_NO_PATHCONV=1
 log() { echo "$(date '+%F %T') $*" | tee -a "${LOG_FILE:-/dev/null}"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 
+ALL_TOOLS="trivy gitleaks semgrep npm-audit composer-audit osv-scanner hadolint"
+SELECTED_TOOLS_RAW="${SECURITY_SCAN_TOOLS:-all}"
+
+usage_scan() {
+  cat <<'EOF'
+Usage: security-scan.sh [--tools LIST] [--all-tools] [-h|--help]
+
+Options:
+  --tools LIST    Comma-separated list of scanners to run (default: all)
+                  Valid IDs: trivy, gitleaks, semgrep, npm-audit,
+                             composer-audit, osv-scanner, hadolint
+  --all-tools     Run all applicable scanners (default)
+  -h, --help      Show this help
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --tools)
+      [ $# -ge 2 ] || die "Option --tools requires a comma-separated list of tools."
+      SELECTED_TOOLS_RAW="$2"
+      shift 2
+      ;;
+    --tools=*)
+      SELECTED_TOOLS_RAW="${1#*=}"
+      shift
+      ;;
+    --all-tools)
+      SELECTED_TOOLS_RAW="all"
+      shift
+      ;;
+    -h|--help)
+      usage_scan
+      exit 0
+      ;;
+    *)
+      die "Unknown option: $1 (use --help)"
+      ;;
+  esac
+done
+
+ACTIVE_TOOLS=" "
+resolve_selected_tools() {
+  local raw="$1" item trimmed old_ifs
+  trimmed="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  if [ -z "$trimmed" ] || [ "$trimmed" = "all" ]; then
+    ACTIVE_TOOLS=" $ALL_TOOLS "
+    return 0
+  fi
+  old_ifs="$IFS"
+  IFS=','
+  for item in $trimmed; do
+    [ -n "$item" ] || continue
+    case "$item" in
+      trivy|gitleaks|semgrep|npm-audit|composer-audit|osv-scanner|hadolint)
+        case "$ACTIVE_TOOLS" in
+          *" $item "*) ;;
+          *) ACTIVE_TOOLS="${ACTIVE_TOOLS}${item} " ;;
+        esac
+        ;;
+      *)
+        IFS="$old_ifs"
+        die "Unknown tool '$item'. Valid tools: trivy, gitleaks, semgrep, npm-audit, composer-audit, osv-scanner, hadolint (or 'all')."
+        ;;
+    esac
+  done
+  IFS="$old_ifs"
+  [ "$ACTIVE_TOOLS" != " " ] || die "No tools selected in --tools."
+}
+resolve_selected_tools "$SELECTED_TOOLS_RAW"
+
+tool_enabled() {
+  case "$ACTIVE_TOOLS" in
+    *" $1 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # --- 1) Prerequisites ----------------------------------------------------------
 # Fail early with a clear message if git or docker are missing or not running.
 command -v git >/dev/null    || die "git is not installed."
@@ -165,40 +243,55 @@ count_projects() { if [ -n "$1" ]; then printf '%s\n' "$1" | grep -c .; else ech
 count_action() { if [ -n "$1" ]; then printf '%s\n' "$1" | awk -F'\t' -v a="$2" '$3 == a { n++ } END { print n + 0 }'; else echo 0; fi; }
 
 # Node.js projects = every package.json; PHP projects = every composer.json.
-NODE_PROJECTS="$(classify_projects package.json package-lock.json npm-shrinkwrap.json | limit_audit_dirs)"
-PHP_PROJECTS="$(classify_projects composer.json composer.lock | limit_audit_dirs)"
-NODE_TOTAL="$(count_projects "$NODE_PROJECTS")"
-PHP_TOTAL="$(count_projects "$PHP_PROJECTS")"
-NODE_AUDITABLE="$(count_action "$NODE_PROJECTS" audit)"
-PHP_AUDITABLE="$(count_action "$PHP_PROJECTS" audit)"
-if [ "$NODE_TOTAL" -gt 0 ]; then IS_NODE="yes"; else IS_NODE="no"; fi
-if [ "$PHP_TOTAL" -gt 0 ]; then IS_PHP="yes"; else IS_PHP="no"; fi
+IS_NODE="no"; NODE_TOTAL=0; NODE_AUDITABLE=0; NODE_PROJECTS=""
+if ! command -v tool_enabled >/dev/null 2>&1 || tool_enabled "npm-audit"; then
+  NODE_PROJECTS="$(classify_projects package.json package-lock.json npm-shrinkwrap.json | limit_audit_dirs)"
+  NODE_TOTAL="$(count_projects "$NODE_PROJECTS")"
+  NODE_AUDITABLE="$(count_action "$NODE_PROJECTS" audit)"
+  if [ "$NODE_TOTAL" -gt 0 ]; then IS_NODE="yes"; fi
+fi
+
+IS_PHP="no"; PHP_TOTAL=0; PHP_AUDITABLE=0; PHP_PROJECTS=""
+if ! command -v tool_enabled >/dev/null 2>&1 || tool_enabled "composer-audit"; then
+  PHP_PROJECTS="$(classify_projects composer.json composer.lock | limit_audit_dirs)"
+  PHP_TOTAL="$(count_projects "$PHP_PROJECTS")"
+  PHP_AUDITABLE="$(count_action "$PHP_PROJECTS" audit)"
+  if [ "$PHP_TOTAL" -gt 0 ]; then IS_PHP="yes"; fi
+fi
 # <<< project-discovery
 
 # OSV-Scanner runs when there is something it can resolve: Python manifests,
 # Composer lockfiles or Node.js lockfiles. Python/Node/PHP code without them is
 # reported as skipped.
-OSV_TARGETS="$(find_files -name 'requirements*.txt' -o -name poetry.lock -o -name Pipfile.lock -o -name pdm.lock \
-  -o -name uv.lock -o -name pylock.toml -o -name 'pylock.*.toml' -o -name composer.lock \
-  -o -name package-lock.json -o -name npm-shrinkwrap.json -o -name yarn.lock -o -name pnpm-lock.yaml -o -name bun.lock)"
-if [ -n "$OSV_TARGETS" ]; then
-  RUN_OSV="yes"
-else
-  RUN_OSV="no"
-  if [ -n "$(find_files -name '*.py' -o -name pyproject.toml -o -name Pipfile -o -name setup.py -o -name setup.cfg -o -name package.json -o -name composer.json | head -n 1)" ]; then
-    STATUS_OSV_DETECTED="skipped (no Python manifest/lockfile, Composer or Node.js lockfile found)"
+RUN_OSV="no"
+if tool_enabled "osv-scanner"; then
+  OSV_TARGETS="$(find_files -name 'requirements*.txt' -o -name poetry.lock -o -name Pipfile.lock -o -name pdm.lock \
+    -o -name uv.lock -o -name pylock.toml -o -name 'pylock.*.toml' -o -name composer.lock \
+    -o -name package-lock.json -o -name npm-shrinkwrap.json -o -name yarn.lock -o -name pnpm-lock.yaml -o -name bun.lock)"
+  if [ -n "$OSV_TARGETS" ]; then
+    RUN_OSV="yes"
+  else
+    if [ -n "$(find_files -name '*.py' -o -name pyproject.toml -o -name Pipfile -o -name setup.py -o -name setup.cfg -o -name package.json -o -name composer.json | head -n 1)" ]; then
+      STATUS_OSV_DETECTED="skipped (no Python manifest/lockfile, Composer or Node.js lockfile found)"
+    fi
   fi
 fi
 
 # Hadolint runs only when Dockerfiles exist (Dockerfile.dockerignore is not a Dockerfile).
 DOCKERFILES=()
-while IFS= read -r f; do [ -n "$f" ] && DOCKERFILES+=("$f"); done <<EOF
+RUN_HADOLINT="no"
+if tool_enabled "hadolint"; then
+  while IFS= read -r f; do [ -n "$f" ] && DOCKERFILES+=("$f"); done <<EOF
 $(find_files -name Dockerfile -o -name 'Dockerfile.*' -o -name '*.Dockerfile' -o -name '*.dockerfile' \
   -o -name Containerfile -o -name 'Containerfile.*' | grep -Eiv '\.(dockerignore|md|txt)$')
 EOF
-if [ ${#DOCKERFILES[@]} -gt 0 ]; then RUN_HADOLINT="yes"; else RUN_HADOLINT="no"; fi
+  if [ ${#DOCKERFILES[@]} -gt 0 ]; then RUN_HADOLINT="yes"; fi
+fi
 
-TOTAL_STEPS=3
+TOTAL_STEPS=0
+tool_enabled "trivy" && TOTAL_STEPS=$((TOTAL_STEPS + 1))
+tool_enabled "gitleaks" && TOTAL_STEPS=$((TOTAL_STEPS + 1))
+tool_enabled "semgrep" && TOTAL_STEPS=$((TOTAL_STEPS + 1))
 [ "$IS_NODE" = "yes" ] && TOTAL_STEPS=$((TOTAL_STEPS + 1))
 [ "$IS_PHP" = "yes" ] && TOTAL_STEPS=$((TOTAL_STEPS + 1))
 [ "$RUN_OSV" = "yes" ] && TOTAL_STEPS=$((TOTAL_STEPS + 1))
@@ -277,7 +370,10 @@ check_tool_image_updates() {
   [ "$CHECK_TOOL_UPDATES" = "yes" ] || return 0
   [ "${SECURITY_SCAN_IMAGES_PULLED:-0}" = "1" ] && return 0
 
-  local active_imgs=("$TRIVY_IMAGE" "$GITLEAKS_IMAGE" "$SEMGREP_IMAGE" "$NODE_IMAGE")
+  local active_imgs=("$NODE_IMAGE")
+  tool_enabled "trivy" && active_imgs+=("$TRIVY_IMAGE")
+  tool_enabled "gitleaks" && active_imgs+=("$GITLEAKS_IMAGE")
+  tool_enabled "semgrep" && active_imgs+=("$SEMGREP_IMAGE")
   [ "$IS_PHP" = "yes" ] && [ "$PHP_AUDITABLE" -gt 0 ] && active_imgs+=("$COMPOSER_IMAGE")
   [ "$RUN_OSV" = "yes" ] && active_imgs+=("$OSV_IMAGE")
   [ "$RUN_HADOLINT" = "yes" ] && active_imgs+=("$HADOLINT_IMAGE")
@@ -332,28 +428,38 @@ run_docker() {
     -v "$REPO_ROOT:/src:ro" -v "$OUT_DIR:/out" "$@"
 }
 
-# Result of each tool: "ok", "failed (exit N)" or, for optional tools (npm
-# audit, composer audit, OSV-Scanner, Hadolint), "not-applicable" / "skipped (...)".
-STATUS_TRIVY="ok"; STATUS_GITLEAKS="ok"; STATUS_SEMGREP="ok"; STATUS_NPM="not-applicable"; STATUS_COMPOSER="not-applicable"
-STATUS_OSV="${STATUS_OSV_DETECTED:-not-applicable}"; STATUS_HADOLINT="not-applicable"
+# Result of each tool: "ok", "failed (exit N)" or, for optional/unselected tools,
+# "not-applicable" / "skipped (...)".
+STATUS_TRIVY="skipped (not selected)"
+STATUS_GITLEAKS="skipped (not selected)"
+STATUS_SEMGREP="skipped (not selected)"
+if tool_enabled "npm-audit"; then STATUS_NPM="not-applicable"; else STATUS_NPM="skipped (not selected)"; fi
+if tool_enabled "composer-audit"; then STATUS_COMPOSER="not-applicable"; else STATUS_COMPOSER="skipped (not selected)"; fi
+if tool_enabled "osv-scanner"; then STATUS_OSV="${STATUS_OSV_DETECTED:-not-applicable}"; else STATUS_OSV="skipped (not selected)"; fi
+if tool_enabled "hadolint"; then STATUS_HADOLINT="not-applicable"; else STATUS_HADOLINT="skipped (not selected)"; fi
 
 # --- 5) Trivy: dependency CVEs + Dockerfile/IaC misconfigurations -------------
 # Skips dependency folders (node_modules, vendor: the lockfile is the source of
 # truth) and our own output.
-step "Trivy (vulnerabilities + misconfigurations)..."
-run_docker -v "$TRIVY_CACHE_VOLUME:/root/.cache" "$TRIVY_IMAGE" \
-  fs --quiet --scanners vuln,misconfig --format json --timeout 10m \
-  --skip-dirs "**/node_modules" --skip-dirs "**/vendor" --skip-dirs "$ANALYSIS_DIR_NAME" --skip-dirs ".git" \
-  --output /out/raw/trivy.json /src 2>"$RAW_DIR/trivy.log"
-rc=$?; [ $rc -eq 0 ] || { STATUS_TRIVY="failed (exit $rc)"; log "  WARNING: trivy $STATUS_TRIVY, see raw/trivy.log"; }
+if tool_enabled "trivy"; then
+  STATUS_TRIVY="ok"
+  step "Trivy (vulnerabilities + misconfigurations)..."
+  run_docker -v "$TRIVY_CACHE_VOLUME:/root/.cache" "$TRIVY_IMAGE" \
+    fs --quiet --scanners vuln,misconfig --format json --timeout 10m \
+    --skip-dirs "**/node_modules" --skip-dirs "**/vendor" --skip-dirs "$ANALYSIS_DIR_NAME" --skip-dirs ".git" \
+    --output /out/raw/trivy.json /src 2>"$RAW_DIR/trivy.log"
+  rc=$?; [ $rc -eq 0 ] || { STATUS_TRIVY="failed (exit $rc)"; log "  WARNING: trivy $STATUS_TRIVY, see raw/trivy.log"; }
+fi
 
 # --- 6) Gitleaks: secrets in the branch history and in the working tree -------
 # The config extends the default rules and ignores dependency/build folders.
 # "git" scans every commit reachable from HEAD (current branch history).
 # "dir" scans the files as they are on disk now (includes uncommitted changes).
 # --redact hides the secret values in the output.
-step "Gitleaks (branch history + working tree)..."
-cat > "$RAW_DIR/gitleaks.toml" <<'TOML'
+if tool_enabled "gitleaks"; then
+  STATUS_GITLEAKS="ok"
+  step "Gitleaks (branch history + working tree)..."
+  cat > "$RAW_DIR/gitleaks.toml" <<'TOML'
 [extend]
 useDefault = true
 
@@ -361,24 +467,28 @@ useDefault = true
 description = "Dependencies, build output and this script's own reports"
 paths = ['''(^|/)(node_modules|vendor|analysis|dist|build|coverage|\.git)/''']
 TOML
-run_docker "$GITLEAKS_IMAGE" git --log-opts="HEAD" --redact --no-banner --exit-code 0 \
-  --config /out/raw/gitleaks.toml --report-format json --report-path /out/raw/gitleaks-history.json /src \
-  2>"$RAW_DIR/gitleaks-history.log"
-rc=$?; [ $rc -eq 0 ] || { STATUS_GITLEAKS="failed (exit $rc)"; log "  WARNING: gitleaks history $STATUS_GITLEAKS, see raw/gitleaks-history.log"; }
-run_docker "$GITLEAKS_IMAGE" dir --redact --no-banner --exit-code 0 \
-  --config /out/raw/gitleaks.toml --report-format json --report-path /out/raw/gitleaks-worktree.json /src \
-  2>"$RAW_DIR/gitleaks-worktree.log"
-rc=$?; [ $rc -eq 0 ] || { STATUS_GITLEAKS="failed (exit $rc)"; log "  WARNING: gitleaks working tree $STATUS_GITLEAKS, see raw/gitleaks-worktree.log"; }
+  run_docker "$GITLEAKS_IMAGE" git --log-opts="HEAD" --redact --no-banner --exit-code 0 \
+    --config /out/raw/gitleaks.toml --report-format json --report-path /out/raw/gitleaks-history.json /src \
+    2>"$RAW_DIR/gitleaks-history.log"
+  rc=$?; [ $rc -eq 0 ] || { STATUS_GITLEAKS="failed (exit $rc)"; log "  WARNING: gitleaks history $STATUS_GITLEAKS, see raw/gitleaks-history.log"; }
+  run_docker "$GITLEAKS_IMAGE" dir --redact --no-banner --exit-code 0 \
+    --config /out/raw/gitleaks.toml --report-format json --report-path /out/raw/gitleaks-worktree.json /src \
+    2>"$RAW_DIR/gitleaks-worktree.log"
+  rc=$?; [ $rc -eq 0 ] || { STATUS_GITLEAKS="failed (exit $rc)"; log "  WARNING: gitleaks working tree $STATUS_GITLEAKS, see raw/gitleaks-worktree.log"; }
+fi
 
 # --- 7) Semgrep: static code analysis (SAST) -----------------------------------
 # Semgrep honors .gitignore, so ignored folders such as node_modules are skipped.
 # Metrics are disabled; the ruleset is downloaded from the Semgrep registry.
-step "Semgrep (static analysis, ruleset p/default)..."
-run_docker -w /src "$SEMGREP_IMAGE" \
-  semgrep scan --config p/default --metrics=off --json --quiet --timeout 30 --max-target-bytes 1000000 \
-  --exclude node_modules --exclude vendor --exclude dist --exclude build --exclude coverage --exclude "$ANALYSIS_DIR_NAME" \
-  --exclude '*.min.js' --output /out/raw/semgrep.json . 2>"$RAW_DIR/semgrep.log"
-rc=$?; [ $rc -eq 0 ] || { STATUS_SEMGREP="failed (exit $rc)"; log "  WARNING: semgrep $STATUS_SEMGREP, see raw/semgrep.log"; }
+if tool_enabled "semgrep"; then
+  STATUS_SEMGREP="ok"
+  step "Semgrep (static analysis, ruleset p/default)..."
+  run_docker -w /src "$SEMGREP_IMAGE" \
+    semgrep scan --config p/default --metrics=off --json --quiet --timeout 30 --max-target-bytes 1000000 \
+    --exclude node_modules --exclude vendor --exclude dist --exclude build --exclude coverage --exclude "$ANALYSIS_DIR_NAME" \
+    --exclude '*.min.js' --output /out/raw/semgrep.json . 2>"$RAW_DIR/semgrep.log"
+  rc=$?; [ $rc -eq 0 ] || { STATUS_SEMGREP="failed (exit $rc)"; log "  WARNING: semgrep $STATUS_SEMGREP, see raw/semgrep.log"; }
+fi
 
 # --- 8) npm audit: vulnerable npm dependencies (Node.js projects only) --------
 # Runs for every package.json found (repo root and subfolders, including test/ and
@@ -742,6 +852,7 @@ const unavailable = (title, status) => `# ${title}\n\n_Report not available. Too
 
 // Trivy: vulnerabilities and misconfigurations grouped per scanned target
 const buildTrivy = () => {
+  if (String(env.STATUS_TRIVY || '').startsWith('skipped')) return { md: null, total: null, detail: env.STATUS_TRIVY };
   const data = readJson('trivy.json');
   if (!data) return { md: unavailable('Trivy', env.STATUS_TRIVY), total: null, detail: 'n/a' };
   const vulns = [];
@@ -800,6 +911,7 @@ const buildTrivy = () => {
 
 // Gitleaks: history of the current branch and current files on disk (secrets are redacted)
 const buildGitleaks = () => {
+  if (String(env.STATUS_GITLEAKS || '').startsWith('skipped')) return { md: null, total: null, detail: env.STATUS_GITLEAKS };
   const history = readJson('gitleaks-history.json');
   const worktree = readJson('gitleaks-worktree.json');
   if (!history && !worktree) return { md: unavailable('Gitleaks', env.STATUS_GITLEAKS), total: null, detail: 'n/a' };
@@ -847,6 +959,7 @@ const buildGitleaks = () => {
 
 // Semgrep: static analysis findings
 const buildSemgrep = () => {
+  if (String(env.STATUS_SEMGREP || '').startsWith('skipped')) return { md: null, total: null, detail: env.STATUS_SEMGREP };
   const data = readJson('semgrep.json');
   if (!data) return { md: unavailable('Semgrep', env.STATUS_SEMGREP), total: null, detail: 'n/a' };
   [...(data.results || [])]
@@ -1144,7 +1257,8 @@ const buildOsv = () => {
 
 // Hadolint: Dockerfile lint findings
 const buildHadolint = () => {
-  const status = env.STATUS_HADOLINT;
+  const status = env.STATUS_HADOLINT || 'not-applicable';
+  if (status.startsWith('skipped')) return { md: null, total: null, detail: status };
   const data = readJson('hadolint.json');
   if (!Array.isArray(data)) return { md: unavailable('Hadolint', status), total: null, detail: 'n/a' };
   [...data]
@@ -1171,9 +1285,9 @@ const buildHadolint = () => {
 };
 
 const tools = [
-  { id: 'trivy', name: 'Trivy', file: 'trivy.md', status: env.STATUS_TRIVY, result: buildTrivy() },
-  { id: 'gitleaks', name: 'Gitleaks', file: 'gitleaks.md', status: env.STATUS_GITLEAKS, result: buildGitleaks() },
-  { id: 'semgrep', name: 'Semgrep', file: 'semgrep.md', status: env.STATUS_SEMGREP, result: buildSemgrep() },
+  { id: 'trivy', name: 'Trivy', file: 'trivy.md', status: String(env.STATUS_TRIVY || '').startsWith('skipped') ? 'skipped' : env.STATUS_TRIVY, result: buildTrivy() },
+  { id: 'gitleaks', name: 'Gitleaks', file: 'gitleaks.md', status: String(env.STATUS_GITLEAKS || '').startsWith('skipped') ? 'skipped' : env.STATUS_GITLEAKS, result: buildGitleaks() },
+  { id: 'semgrep', name: 'Semgrep', file: 'semgrep.md', status: String(env.STATUS_SEMGREP || '').startsWith('skipped') ? 'skipped' : env.STATUS_SEMGREP, result: buildSemgrep() },
 ];
 // npm audit / composer audit only appear for Node.js / PHP projects ("not-applicable" otherwise)
 if (env.STATUS_NPM !== 'not-applicable') {
@@ -1188,7 +1302,7 @@ if (env.STATUS_OSV !== 'not-applicable') {
   tools.push({ id: 'osv-scanner', name: 'OSV-Scanner', file: 'osv-scanner.md', status: env.STATUS_OSV.startsWith('skipped') ? 'skipped' : env.STATUS_OSV, result: buildOsv() });
 }
 if (env.STATUS_HADOLINT !== 'not-applicable') {
-  tools.push({ id: 'hadolint', name: 'Hadolint', file: 'hadolint.md', status: env.STATUS_HADOLINT, result: buildHadolint() });
+  tools.push({ id: 'hadolint', name: 'Hadolint', file: 'hadolint.md', status: String(env.STATUS_HADOLINT || '').startsWith('skipped') ? 'skipped' : env.STATUS_HADOLINT, result: buildHadolint() });
 }
 for (const tool of tools) if (tool.result.md) fs.writeFileSync(`/out/${tool.file}`, tool.result.md);
 

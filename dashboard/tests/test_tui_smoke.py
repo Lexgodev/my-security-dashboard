@@ -7,11 +7,12 @@ import json
 from pathlib import Path
 from typing import Any
 
-from textual.widgets import DataTable
+from textual.widgets import DataTable, RadioButton, SelectionList
 
 from secdash.collect import collect_run
 from secdash.store import load_triage
 from secdash.tui.app import THEME_CYCLE, SecDashApp
+from secdash.tui.screens import ScanOptionsModal
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "summary_sample.json"
 
@@ -136,3 +137,30 @@ async def test_tui_theme_cycle_global_screen_and_help(tmp_path: Path) -> None:
         await pilot.pause()
         await pilot.press("escape")
         await pilot.pause()
+
+
+async def test_tui_scan_options_modal_full_and_custom_tools(tmp_path: Path) -> None:
+    home = _build_two_run_environment(tmp_path)
+    app = SecDashApp(secdash_home=home, check_updates_on_startup=False)
+
+    async with app.run_test(size=(140, 42)) as pilot:
+        await pilot.pause()
+
+        # Pulsar 'r' abre ScanOptionsModal
+        await pilot.press("r")
+        await pilot.pause()
+        assert isinstance(app.screen, ScanOptionsModal)
+
+        tools_list = app.screen.query_one("#scan-tools-list", SelectionList)
+        assert tools_list.disabled is True
+
+        # Cambiar a selección personalizada habilita la lista con gitleaks preseleccionado
+        app.screen.query_one("#rb-scan-custom", RadioButton).value = True
+        await pilot.pause()
+        assert tools_list.disabled is False
+        assert list(tools_list.selected) == ["gitleaks"]
+
+        # Cancelar con Escape vuelve a la pantalla principal
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not isinstance(app.screen, ScanOptionsModal)

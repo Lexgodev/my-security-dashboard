@@ -47,6 +47,7 @@ AUTO_PULL_IMAGES="${AUTO_PULL_IMAGES:-no}"
 # --- Opciones de línea de comandos --------------------------------------------
 CLI_ROOTS=()
 ONLY_REPO=""
+SELECTED_TOOLS="${SECURITY_SCAN_TOOLS:-all}"
 DO_PULL="yes"
 DO_NOTIFY="yes"
 DRY_RUN="no"
@@ -58,6 +59,10 @@ Uso: run-all.sh [opciones]
 Opciones:
   --root DIR      Carpeta raíz donde buscar repositorios (repetible)
   --only PATH     Escanear únicamente este repositorio (genera corrida 'partial')
+  --tools LISTA   Herramientas a ejecutar separadas por coma (ej. gitleaks,trivy)
+                  Válidas: trivy, gitleaks, semgrep, npm-audit, composer-audit,
+                           osv-scanner, hadolint (o 'all')
+  --all-tools     Ejecutar todas las herramientas aplicables (por defecto)
   --no-pull       Omitir 'docker pull' de las imágenes al inicio
   --no-notify     No mostrar notificación del sistema al finalizar
   --dry-run       Listar los repositorios detectados/omitidos sin ejecutar nada
@@ -218,10 +223,28 @@ acquire_lock() {
   acquire_lock
 }
 
+selected_tool_enabled() {
+  local norm
+  norm="$(printf '%s' "$SELECTED_TOOLS" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  if [ -z "$norm" ] || [ "$norm" = "all" ]; then
+    return 0
+  fi
+  case ",$norm," in
+    *,"$1",*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 pull_images() {
-  local img digest
+  local img digest imgs=("$NODE_IMAGE")
+  selected_tool_enabled "trivy" && imgs+=("$TRIVY_IMAGE")
+  selected_tool_enabled "gitleaks" && imgs+=("$GITLEAKS_IMAGE")
+  selected_tool_enabled "semgrep" && imgs+=("$SEMGREP_IMAGE")
+  selected_tool_enabled "osv-scanner" && imgs+=("$OSV_IMAGE")
+  selected_tool_enabled "hadolint" && imgs+=("$HADOLINT_IMAGE")
+  selected_tool_enabled "composer-audit" && imgs+=("$COMPOSER_IMAGE")
   : > "$RUN_DIR/images.txt"
-  for img in "$TRIVY_IMAGE" "$GITLEAKS_IMAGE" "$SEMGREP_IMAGE" "$OSV_IMAGE" "$HADOLINT_IMAGE" "$NODE_IMAGE" "$COMPOSER_IMAGE"; do
+  for img in "${imgs[@]}"; do
     if [ "$DO_PULL" = "yes" ]; then
       log_run "Actualizando imagen Docker: $img"
       if ! docker pull "$img" >> "$RUN_LOG" 2>&1; then
@@ -373,6 +396,7 @@ scan_repo() {
     CHECK_TOOL_UPDATES="$CHECK_TOOL_UPDATES" \
     AUTO_PULL_IMAGES="$AUTO_PULL_IMAGES" \
     SECURITY_SCAN_IMAGES_PULLED="$([ "$DO_PULL" = "yes" ] && printf '1' || printf '0')" \
+    SECURITY_SCAN_TOOLS="$SELECTED_TOOLS" \
     SECURITY_SCAN_RESULT_FILE="$result_file" \
     SECURITY_SCAN_RUN_ID="$RUN_ID" \
     with_timeout "$SCAN_TIMEOUT" bash "$SCAN_SCRIPT"
@@ -469,6 +493,19 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || die_config "La opción --only requiere la ruta de un repositorio."
       ONLY_REPO="$2"
       shift 2
+      ;;
+    --tools)
+      [ $# -ge 2 ] || die_config "La opción --tools requiere una lista de herramientas."
+      SELECTED_TOOLS="$2"
+      shift 2
+      ;;
+    --tools=*)
+      SELECTED_TOOLS="${1#*=}"
+      shift
+      ;;
+    --all-tools)
+      SELECTED_TOOLS="all"
+      shift
       ;;
     --no-pull)
       DO_PULL="no"

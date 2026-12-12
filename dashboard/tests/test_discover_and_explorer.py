@@ -145,6 +145,7 @@ async def test_tui_directory_explorer_lists_repos_and_launches_scan(
         repo_path: Path,
         config: SecDashConfig,
         on_line: Callable[[str], None] | None = None,
+        tools: object = None,
     ) -> int:
         scanned_calls.append(repo_path)
         if on_line:
@@ -189,8 +190,10 @@ async def test_tui_directory_explorer_lists_repos_and_launches_scan(
         dir_tbl = app.screen.query_one("#dir-repos-table", DataTable)
         assert dir_tbl.row_count == 2
 
-        # Escanear pendientes ('p') en workspace_a -> debe escanear solo worker-pending
+        # Escanear pendientes ('p') en workspace_a -> confirmar ScanOptionsModal -> escanea worker-pending
         await pilot.press("p")
+        await pilot.pause()
+        await pilot.press("enter")
         for _ in range(20):
             await asyncio.sleep(0.05)
             await pilot.pause()
@@ -211,10 +214,12 @@ async def test_tui_directory_explorer_lists_repos_and_launches_scan(
         await pilot.pause()
 
         assert dir_tbl.row_count == 1
-        # Marcar con Espacio y escanear con 'r'
+        # Marcar con Espacio y escanear con 'r' -> confirmar ScanOptionsModal
         await pilot.press("space")
         await pilot.pause()
         await pilot.press("r")
+        await pilot.pause()
+        await pilot.press("enter")
         for _ in range(20):
             await asyncio.sleep(0.05)
             await pilot.pause()

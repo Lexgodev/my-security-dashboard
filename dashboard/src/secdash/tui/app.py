@@ -37,6 +37,7 @@ from secdash.tui.screens import (
     GlobalRulesScreen,
     HelpModal,
     LiveScanModal,
+    ScanOptionsModal,
     ToolUpdatesModal,
     TriageModal,
 )
@@ -803,7 +804,15 @@ class SecDashApp(App[None]):
             elif exit_code is not None:
                 self.notify(f"El re-escaneo terminó con código {exit_code}.", severity="error")
 
-        self.push_screen(LiveScanModal(repo_name, repo_path, self.cfg), _on_rescan_done)
+        def _on_scan_options(selected_tools: list[str] | None) -> None:
+            if selected_tools is None:
+                return
+            self.push_screen(
+                LiveScanModal(repo_name, repo_path, self.cfg, tools=selected_tools),
+                _on_rescan_done,
+            )
+
+        self.push_screen(ScanOptionsModal(repo_name), _on_scan_options)
 
     def _resolve_initial_explorer_dir(self) -> Path:
         if self._last_explored_dir is not None and self._last_explored_dir.is_dir():

@@ -7,10 +7,16 @@ import os
 import shlex
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from secdash.config import SecDashConfig, find_project_root, normalize_host_path, resolve_git_bash
+from secdash.config import (
+    ALL_SCANNER_TOOL_IDS,
+    SecDashConfig,
+    find_project_root,
+    normalize_host_path,
+    resolve_git_bash,
+)
 from secdash.models import Finding
 
 
@@ -89,6 +95,7 @@ def run_repo_rescan(
     config: SecDashConfig,
     on_line: Callable[[str], None] | None = None,
     run_all_script: Path | None = None,
+    tools: Sequence[str] | None = None,
 ) -> int:
     """Ejecuta `bin/run-all.sh --only <repo> --no-pull --no-notify` transmitiendo cada línea."""
     script_path = run_all_script if run_all_script is not None else (find_project_root() / "bin" / "run-all.sh")
@@ -113,6 +120,9 @@ def run_repo_rescan(
         "--no-pull",
         "--no-notify",
     ]
+    selected_tools = [t.strip() for t in (tools or ()) if t and t.strip()]
+    if selected_tools and set(selected_tools) != set(ALL_SCANNER_TOOL_IDS):
+        cmd.extend(["--tools", ",".join(dict.fromkeys(selected_tools))])
 
     popen_kwargs: dict[str, object] = {}
     if os.name == "nt":

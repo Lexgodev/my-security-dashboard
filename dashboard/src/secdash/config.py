@@ -32,6 +32,18 @@ _IMAGE_CONFIG_KEYS: dict[str, str] = {
     "COMPOSER_IMAGE": "composer",
 }
 
+SCANNER_TOOLS: tuple[tuple[str, str, str], ...] = (
+    ("trivy", "Trivy", "CVEs en lockfiles + IaC / misconfiguraciones"),
+    ("gitleaks", "Gitleaks", "Secretos en historial Git y árbol actual"),
+    ("semgrep", "Semgrep", "Análisis estático SAST (p/default)"),
+    ("npm-audit", "npm audit", "Dependencias Node.js (si hay package.json)"),
+    ("composer-audit", "composer audit", "Dependencias PHP (si hay composer.lock)"),
+    ("osv-scanner", "OSV-Scanner", "Vulnerabilidades vía osv.dev (Python/Node/PHP)"),
+    ("hadolint", "Hadolint", "Linter de seguridad en Dockerfiles"),
+)
+
+ALL_SCANNER_TOOL_IDS: tuple[str, ...] = tuple(tool_id for tool_id, _, _ in SCANNER_TOOLS)
+
 
 @dataclass(slots=True)
 class SecDashConfig:
