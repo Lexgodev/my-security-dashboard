@@ -148,6 +148,7 @@ class SecDashApp(App[None]):
         self._last_seen_pointer: str | None = None
         self._suppress_report_event: bool = False
         self._last_explored_dir: Path | None = None
+        self._last_selected_tools: list[str] | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -807,12 +808,16 @@ class SecDashApp(App[None]):
         def _on_scan_options(selected_tools: list[str] | None) -> None:
             if selected_tools is None:
                 return
+            self._last_selected_tools = list(selected_tools) if selected_tools else None
             self.push_screen(
                 LiveScanModal(repo_name, repo_path, self.cfg, tools=selected_tools),
                 _on_rescan_done,
             )
 
-        self.push_screen(ScanOptionsModal(repo_name), _on_scan_options)
+        self.push_screen(
+            ScanOptionsModal(repo_name, initial_tools=self._last_selected_tools),
+            _on_scan_options,
+        )
 
     def _resolve_initial_explorer_dir(self) -> Path:
         if self._last_explored_dir is not None and self._last_explored_dir.is_dir():

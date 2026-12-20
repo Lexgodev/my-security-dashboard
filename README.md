@@ -220,6 +220,22 @@ Esto generará:
 - `<repo>/analysis/<rama>_<timestamp>/summary.json` y los `.md` habituales.
 - `~/.secdash/runs/<run_id>/run.tsv` e `index.json`.
 
+#### Selección de herramientas (`--tools` / `--all-tools`)
+
+Por defecto se ejecutan todas las herramientas aplicables (`all`). Puedes limitar el escaneo a un subconjunto concreto con `--tools` (o con la variable de entorno `SECURITY_SCAN_TOOLS`):
+
+```powershell
+# Solo gitleaks y trivy en un repositorio puntual
+& "C:\Program Files\Git\bin\bash.exe" bin/run-all.sh --only "C:/ruta/a/un/repo-git" --tools gitleaks,trivy --no-notify
+
+# Forzar todas las herramientas explícitamente
+& "C:\Program Files\Git\bin\bash.exe" bin/security-scan.sh --all-tools
+```
+
+IDs válidos: `trivy`, `gitleaks`, `semgrep`, `npm-audit`, `composer-audit`, `osv-scanner`, `hadolint`.
+
+En la **TUI**, al pulsar **`r`** (tanto en la vista principal como en el explorador de directorios) se abre el modal **Opciones de Escaneo**, donde el modo por defecto es *Escaneo completo (todas las herramientas)* y puedes cambiar a *Seleccionar herramientas específicas* (la última selección se recuerda durante la sesión). Además, los escaneos con un subconjunto de herramientas **no** marcan como corregidos (`fixed`) los hallazgos de las herramientas omitidas.
+
 ### 5. Consultar el estado rápido y abrir el Dashboard TUI
 
 ```powershell

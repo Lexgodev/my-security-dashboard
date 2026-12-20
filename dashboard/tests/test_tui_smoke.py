@@ -164,3 +164,14 @@ async def test_tui_scan_options_modal_full_and_custom_tools(tmp_path: Path) -> N
         await pilot.press("escape")
         await pilot.pause()
         assert not isinstance(app.screen, ScanOptionsModal)
+
+        # Si hay una selección previa guardada en la sesión, se preselecciona al reabrir
+        app._last_selected_tools = ["trivy", "semgrep"]
+        await pilot.press("r")
+        await pilot.pause()
+        assert isinstance(app.screen, ScanOptionsModal)
+        tools_list = app.screen.query_one("#scan-tools-list", SelectionList)
+        assert tools_list.disabled is False
+        assert set(tools_list.selected) == {"trivy", "semgrep"}
+        await pilot.press("escape")
+        await pilot.pause()

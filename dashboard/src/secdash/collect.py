@@ -148,6 +148,11 @@ def collect_run(home: Path, run_id: str, kind: RunKind = "full") -> tuple[RunInd
             )
             continue
 
+        unselected_tools = {
+            t.id.lower()
+            for t in scan.tools
+            if (t.status or "").strip().lower() == "skipped (not selected)"
+        }
         briefs = [
             FindingBrief(
                 id=f.id,
@@ -165,7 +170,18 @@ def collect_run(home: Path, run_id: str, kind: RunKind = "full") -> tuple[RunInd
             prev_run_id, prev_entry = prev_match
             prev_ids = {b.id for b in prev_entry.findings_brief}
             new_ids = [f.id for f in scan.findings if f.id not in prev_ids]
-            fixed = [b for b in prev_entry.findings_brief if b.id not in curr_ids]
+            fixed = [
+                b
+                for b in prev_entry.findings_brief
+                if b.id not in curr_ids and b.tool.lower() not in unselected_tools
+            ]
+            if unselected_tools:
+                preserved_briefs = [
+                    b
+                    for b in prev_entry.findings_brief
+                    if b.id not in curr_ids and b.tool.lower() in unselected_tools
+                ]
+                briefs.extend(preserved_briefs)
             branch_changed = scan.branch != (prev_entry.branch or scan.branch)
             first_scan = False
         else:

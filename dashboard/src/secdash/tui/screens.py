@@ -620,13 +620,20 @@ class DirectoryExplorerScreen(Screen[tuple[str | None, Path]]):
             if selected_tools is None:
                 self.query_one("#dir-repos-table", DataTable).focus()
                 return
+            remembered = list(selected_tools) if selected_tools else None
+            if hasattr(self.app, "_last_selected_tools"):
+                self.app._last_selected_tools = remembered
             self.app.push_screen(
                 LiveScanModal(first_name, first_path, self.config, targets=targets, tools=selected_tools),
                 _on_scan_finished,
             )
 
         target_summary = first_name if len(targets) == 1 else f"{len(targets)} repositorios"
-        self.app.push_screen(ScanOptionsModal(target_summary), _on_scan_options)
+        initial_tools = getattr(self.app, "_last_selected_tools", None)
+        self.app.push_screen(
+            ScanOptionsModal(target_summary, initial_tools=initial_tools),
+            _on_scan_options,
+        )
 
     # --- Eventos de Widgets -------------------------------------------------------
 
